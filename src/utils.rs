@@ -6,16 +6,7 @@ use std::path::{Path, PathBuf};
 /// layout where `/usr` lives directly below the prefix.
 pub fn policy_paths(sysroot: &Path) -> PolicyPaths {
     if oma_utils::is_termux() {
-        PolicyPaths {
-            custom: oma_utils::prefix::host_path(
-                Path::new("/"),
-                "/etc/crypto-policies/back-ends/apt-sequoia.config",
-            ),
-            default: oma_utils::prefix::host_path(
-                Path::new("/"),
-                "/usr/share/apt/default-sequoia.config",
-            ),
-        }
+        PolicyPaths::for_prefix(oma_utils::prefix::prefix())
     } else {
         PolicyPaths::for_rootfs(sysroot)
     }

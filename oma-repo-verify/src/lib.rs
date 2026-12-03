@@ -152,6 +152,16 @@ impl PolicyPaths {
             default: rootfs.join("usr/share/apt/default-sequoia.config"),
         }
     }
+
+    /// Policy paths for a prefix where `/usr` maps to `prefix` (Termux).
+    pub fn for_prefix(prefix: impl AsRef<Path>) -> Self {
+        let prefix = prefix.as_ref();
+
+        Self {
+            custom: prefix.join("etc/crypto-policies/back-ends/apt-sequoia.config"),
+            default: prefix.join("share/apt/default-sequoia.config"),
+        }
+    }
 }
 
 /// Verify InRelease PGP signature
@@ -376,4 +386,35 @@ fn find_default_dir_certs(rootfs: &Path) -> Result<Vec<PathBuf>, VerifyError> {
     }
 
     Ok(certs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PolicyPaths;
+    use std::path::PathBuf;
+
+    #[test]
+    fn policy_paths_follow_prefix_and_rootfs_layouts() {
+        let prefix = PolicyPaths::for_prefix("/data/data/com.termux/files/usr");
+        assert_eq!(
+            prefix.custom,
+            PathBuf::from(
+                "/data/data/com.termux/files/usr/etc/crypto-policies/back-ends/apt-sequoia.config"
+            )
+        );
+        assert_eq!(
+            prefix.default,
+            PathBuf::from("/data/data/com.termux/files/usr/share/apt/default-sequoia.config")
+        );
+
+        let rootfs = PolicyPaths::for_rootfs("/mnt");
+        assert_eq!(
+            rootfs.custom,
+            PathBuf::from("/mnt/etc/crypto-policies/back-ends/apt-sequoia.config")
+        );
+        assert_eq!(
+            rootfs.default,
+            PathBuf::from("/mnt/usr/share/apt/default-sequoia.config")
+        );
+    }
 }
