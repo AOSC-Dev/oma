@@ -1,8 +1,8 @@
 use std::sync::{Arc, OnceLock};
-use std::{borrow::Cow, path::PathBuf};
-
-#[cfg(feature = "termux")]
-use std::path::Path;
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
 
 use apt_auth_config::AuthConfig;
 use clap::ColorChoice;
@@ -252,8 +252,7 @@ impl OmaConfig {
         // file at /var/lib/dpkg/status instead of $PREFIX/var/lib/dpkg/status.
         cfg.set("Dir", &self.sysroot.to_string_lossy());
 
-        #[cfg(feature = "termux")]
-        {
+        if is_termux() {
             // The pure-Rust AptConfig starts from generic FHS defaults.
             // Termux's apt layout differs for the cache and tool paths;
             // initialize them once here so every reader still consumes apt
@@ -338,7 +337,6 @@ impl OmaConfig {
     }
 }
 
-#[cfg(feature = "termux")]
 fn apply_termux_apt_paths(cfg: &mut AptConfig, prefix: &Path) {
     // Resolve the values apt already initialized below the Termux prefix;
     // don't spell apt's suffixes here. `Dir::Cache::archives` is relative to
@@ -364,14 +362,10 @@ fn apply_termux_apt_paths(cfg: &mut AptConfig, prefix: &Path) {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "termux")]
     use super::apply_termux_apt_paths;
-    #[cfg(feature = "termux")]
     use oma_apt_pkg::AptConfig;
-    #[cfg(feature = "termux")]
     use std::path::Path;
 
-    #[cfg(feature = "termux")]
     #[test]
     fn termux_apt_paths_are_initialized_from_the_prefix() {
         let mut cfg = AptConfig::new();

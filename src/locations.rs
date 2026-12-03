@@ -5,24 +5,20 @@
 
 use std::path::{Path, PathBuf};
 
-use oma_utils::prefix::host_path;
-
-#[cfg(feature = "termux")]
-use oma_utils::prefix::prefix;
+use oma_utils::{
+    is_termux,
+    prefix::{host_path, prefix},
+};
 
 /// Configuration file used by non-Termux builds.
-#[cfg(not(feature = "termux"))]
 const SYSTEM_CONFIG_FILE: &str = "/etc/oma.toml";
 
 /// oma's configuration file: `$PREFIX/etc/oma.toml` on Termux and
 /// `/etc/oma.toml` elsewhere.
 pub fn oma_config_file() -> PathBuf {
-    #[cfg(feature = "termux")]
-    {
+    if is_termux() {
         prefix().join("etc/oma.toml")
-    }
-    #[cfg(not(feature = "termux"))]
-    {
+    } else {
         PathBuf::from(SYSTEM_CONFIG_FILE)
     }
 }
@@ -41,12 +37,9 @@ pub fn local_libexec_dir() -> PathBuf {
 ///
 /// Termux uses `$PREFIX/var/run` because `/run` is not available there.
 pub fn lock_file(rootfs: &Path) -> PathBuf {
-    #[cfg(feature = "termux")]
-    {
+    if is_termux() {
         rootfs.join("var/run/lock/oma.lock")
-    }
-    #[cfg(not(feature = "termux"))]
-    {
+    } else {
         rootfs.join("run/lock/oma.lock")
     }
 }

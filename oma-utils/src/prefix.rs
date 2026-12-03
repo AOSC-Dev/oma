@@ -7,6 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::is_termux;
+
 /// Prefix captured at build time from the Termux environment.
 #[cfg(feature = "termux")]
 pub const DEFAULT_PREFIX: &str = match option_env!("TERMUX__PREFIX") {
@@ -18,9 +20,17 @@ pub const DEFAULT_PREFIX: &str = match option_env!("TERMUX__PREFIX") {
 };
 
 /// The Termux installation prefix, captured at build time.
-#[cfg(feature = "termux")]
+///
+/// Non-Termux builds use `/`, which matches the host filesystem root.
 pub fn prefix() -> PathBuf {
-    PathBuf::from(DEFAULT_PREFIX)
+    #[cfg(feature = "termux")]
+    {
+        PathBuf::from(DEFAULT_PREFIX)
+    }
+    #[cfg(not(feature = "termux"))]
+    {
+        PathBuf::from("/")
+    }
 }
 
 fn host_path_with(rootfs: &Path, host: &str, prefix: &Path, termux: bool) -> PathBuf {
@@ -44,14 +54,7 @@ fn host_path_with(rootfs: &Path, host: &str, prefix: &Path, termux: bool) -> Pat
 /// `$PREFIX/etc/...` and `$PREFIX/var/...`. On other systems the host path is
 /// resolved below `rootfs`.
 pub fn host_path(rootfs: &Path, host: &str) -> PathBuf {
-    #[cfg(feature = "termux")]
-    {
-        host_path_with(rootfs, host, &prefix(), true)
-    }
-    #[cfg(not(feature = "termux"))]
-    {
-        host_path_with(rootfs, host, Path::new(""), false)
-    }
+    host_path_with(rootfs, host, &prefix(), is_termux())
 }
 
 /// Resolve an absolute or relative host path below an explicit Termux

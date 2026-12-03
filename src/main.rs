@@ -45,7 +45,7 @@ use i18n_embed::{DesktopLanguageRequester, Localizer};
 use lang::LANGUAGE_LOADER;
 use oma_console::{terminal::wrap_content, writer::Writer};
 use oma_logger::{debug, error as log_error, info, warn};
-use oma_utils::{OsRelease, is_ci};
+use oma_utils::{OsRelease, is_ci, is_termux};
 use tokio::runtime::Runtime;
 use tui::Tui;
 
@@ -390,12 +390,9 @@ pub fn get_lock(sysroot: &Path) -> &Path {
 }
 
 static SYSROOT_DEFAULT: LazyLock<Cow<'static, str>> = LazyLock::new(|| {
-    #[cfg(feature = "termux")]
-    {
+    if is_termux() {
         Cow::Owned(format!("{}/", oma_utils::prefix::prefix().display()))
-    }
-    #[cfg(not(feature = "termux"))]
-    {
+    } else {
         Cow::Borrowed("/")
     }
 });
