@@ -32,12 +32,13 @@ use oma_topics::TopicManager;
 use oma_fetch::reqwest::StatusCode;
 
 use oma_logger::{debug, warn};
-use oma_utils::{GetLockError, get_file_lock, is_termux};
+use oma_utils::{GetLockError, get_file_lock};
 use reqwest_middleware::ClientWithMiddleware;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
 use oma_apt_pkg::apt_sources::{SourceLookup, scan_sources_list_paths};
+use oma_repo_verify::PolicyPaths;
 
 use crate::sourceslist::{MirrorSource, MirrorSources};
 use crate::{
@@ -118,6 +119,8 @@ pub struct OmaRefresh {
     #[cfg(feature = "aosc")]
     topic_msg: Cow<'static, str>,
     sources_lists_paths: Option<Vec<PathBuf>>,
+    /// Signature policy files; defaults to the non-Termux layout below `source`.
+    policy_paths: Option<PolicyPaths>,
     /// An externally-supplied APT configuration, shared via [`Arc`]. When
     /// omitted, a fresh one is built from the system defaults inside
     /// [`OmaRefresh`].
@@ -151,20 +154,13 @@ impl OmaRefresh {
         let paths: Vec<PathBuf> = if let Some(ref p) = self.sources_lists_paths {
             p.clone()
         } else {
-            let list_file = if is_termux() {
-                "/data/data/com.termux/files/usr/etc/apt/sources.list".to_string()
-            } else {
-                apt_cfg.get_file("Dir::Etc::sourcelist", "etc/apt/sources.list")
-            };
+            let list_file =
+                PathBuf::from(apt_cfg.get_file("Dir::Etc::sourcelist", "etc/apt/sources.list"));
+            let list_dir =
+                PathBuf::from(apt_cfg.get_dir("Dir::Etc::sourceparts", "etc/apt/sources.list.d"));
 
-            let list_dir = if is_termux() {
-                "/data/data/com.termux/files/usr/etc/apt/sources.list.d".to_string()
-            } else {
-                apt_cfg.get_dir("Dir::Etc::sourceparts", "etc/apt/sources.list.d")
-            };
-
-            debug!("sources.list is: {list_file}");
-            debug!("sources.list.d is: {list_dir}");
+            debug!("sources.list is: {}", list_file.display());
+            debug!("sources.list.d is: {}", list_dir.display());
 
             scan_sources_list_paths(&list_file, &list_dir)
         };
@@ -272,6 +268,12 @@ impl OmaRefresh {
         Ok(res.success)
     }
 
+    fn policy_paths(&self) -> PolicyPaths {
+        self.policy_paths
+            .clone()
+            .unwrap_or_else(|| PolicyPaths::for_rootfs(&self.source))
+    }
+
     fn init_apt_config(&mut self) -> AptConfig {
         // 调用方传入的 Arc 配置在需要写入（Dir、压缩顺序）时按写时复制 clone
         // 一份，调用方本身无需深拷贝；未传入时新建一份并初始化默认值与系统配置。
@@ -286,9 +288,7 @@ impl OmaRefresh {
             }
         };
 
-        if !is_termux() {
-            cfg.set("Dir", &self.source.to_string_lossy());
-        }
+        cfg.set("Dir", &self.source.to_string_lossy());
 
         // AOSC 仓库默认优先 zst；非 aosc 构建沿用系统配置，不强加默认顺序。
         #[cfg(feature = "aosc")]
@@ -544,7 +544,9 @@ impl OmaRefresh {
 
         let index_target_config = IndexTargetConfig::new_from_apt_config(apt_cfg, &self.arch);
 
-        let archs_from_file = std::fs::read_to_string("/var/lib/dpkg/arch")
+        let dpkg_arch = dpkg_arch_path(apt_cfg);
+
+        let archs_from_file = std::fs::read_to_string(&dpkg_arch)
             .ok()
             .map(|file| file.lines().map(|x| x.to_string()).collect::<Vec<_>>())
             .filter(|res| !res.is_empty());
@@ -572,10 +574,13 @@ impl OmaRefresh {
                 RefreshError::FailedToOperateDirOrFile(inrelease_path.display().to_string(), e)
             })?;
 
+            let policy_paths = self.policy_paths();
+
             let inrelease = verify_inrelease(
                 &inrelease,
                 m.signed_by(),
                 &self.source,
+                &policy_paths,
                 &inrelease_path,
                 m.trusted(),
             )
@@ -1086,12 +1091,36 @@ where
         .map_err(|_| RefreshError::DownloadFailed(None))?
 }
 
+fn dpkg_arch_path(apt_cfg: &AptConfig) -> PathBuf {
+    // dpkg's `arch` file lives next to the status file, whose path apt
+    // exposes as `Dir::State::status`.
+    let status = apt_cfg.get_file("Dir::State::status", "var/lib/dpkg/status");
+    Path::new(&status)
+        .parent()
+        .map(|dir| dir.join("arch"))
+        .unwrap_or_else(|| PathBuf::from(status))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::MatchResult;
     use crate::sourceslist::{MirrorSources, OmaSourceEntry};
     use oma_apt_sources_lists::SourceEntry;
+
+    #[test]
+    fn dpkg_arch_path_follows_apt_config() {
+        let mut cfg = AptConfig::new();
+        cfg.init_defaults().unwrap();
+        cfg.set("Dir", "/prefix");
+        assert_eq!(
+            super::dpkg_arch_path(&cfg),
+            PathBuf::from("/prefix/var/lib/dpkg/arch")
+        );
+
+        cfg.set("Dir::State::status", "/custom/status");
+        assert_eq!(super::dpkg_arch_path(&cfg), PathBuf::from("/custom/arch"));
+    }
 
     #[test]
     fn remove_unused_db_reports_and_removes_stale_files() {

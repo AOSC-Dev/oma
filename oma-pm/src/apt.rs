@@ -837,10 +837,6 @@ impl OmaApt {
     /// Get apt archive dir
     pub fn get_archive_dir(&self) -> &Path {
         self.archive_dir.get_or_init(|| {
-            if is_termux() {
-                return PathBuf::from("/data/data/com.termux/cache/apt/archives/");
-            }
-
             PathBuf::from(apt_config::find_dir(
                 "Dir::Cache::Archives".to_string(),
                 "archives/".to_string(),
