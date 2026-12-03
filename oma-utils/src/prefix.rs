@@ -21,7 +21,7 @@ pub const DEFAULT_PREFIX: &str = match option_env!("TERMUX__PREFIX") {
 
 /// The Termux installation prefix, captured at build time.
 ///
-/// Non-Termux builds use `/`, which matches the host filesystem root.
+/// Without the `termux` feature this is empty.
 pub fn prefix() -> PathBuf {
     #[cfg(feature = "termux")]
     {
@@ -29,7 +29,7 @@ pub fn prefix() -> PathBuf {
     }
     #[cfg(not(feature = "termux"))]
     {
-        PathBuf::from("/")
+        PathBuf::new()
     }
 }
 
@@ -96,6 +96,12 @@ mod tests {
             host_path_with(Path::new("/"), "/etc/apt", prefix, true),
             prefix.join("etc/apt")
         );
+    }
+
+    #[cfg(not(feature = "termux"))]
+    #[test]
+    fn prefix_is_empty_without_termux() {
+        assert!(prefix().as_os_str().is_empty());
     }
 
     #[test]
