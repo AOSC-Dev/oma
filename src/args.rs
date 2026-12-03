@@ -304,20 +304,12 @@ fn custom_subcmds() -> Vec<Command> {
 }
 
 fn list_helpers() -> Result<Vec<String>, anyhow::Error> {
-    let system_dir = crate::locations::libexec_dir();
-    let local_dir = crate::locations::local_libexec_dir();
-
-    let mut plugins_dir: Box<dyn Iterator<Item = std::io::Result<std::fs::DirEntry>>> =
-        match system_dir.read_dir() {
-            Ok(dir) => Box::new(dir),
-            Err(_) => Box::new(std::iter::empty()),
-        };
-
-    if local_dir != system_dir {
-        if let Ok(local_plugins) = local_dir.read_dir() {
-            plugins_dir = Box::new(plugins_dir.chain(local_plugins));
-        }
-    }
+    let plugins_dir: Box<dyn Iterator<Item = std::io::Result<std::fs::DirEntry>>> = Box::new(
+        crate::locations::plugin_dirs()
+            .into_iter()
+            .filter_map(|dir| dir.read_dir().ok())
+            .flatten(),
+    );
 
     let plugins = plugins_dir
         .filter_map(|x| {

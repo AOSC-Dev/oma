@@ -301,20 +301,17 @@ fn try_main(mut config: OmaConfig, matches: ArgMatches) -> Result<ExitHandle, Ou
         Some(subcmd) => subcmd.execute(config),
         None => {
             if let Some((subcommand, args)) = matches.subcommand() {
-                let mut plugin =
-                    crate::locations::local_libexec_dir().join(format!("oma-{subcommand}"));
-                let plugin_fallback =
-                    crate::locations::libexec_dir().join(format!("oma-{subcommand}"));
+                let plugin = crate::locations::plugin_dirs()
+                    .into_iter()
+                    .map(|dir| dir.join(format!("oma-{subcommand}")))
+                    .find(|path| path.is_file());
 
-                if !plugin.is_file() {
-                    plugin = plugin_fallback;
-                    if !plugin.is_file() {
-                        log_error!("{}", fl!("custom-command-unknown", subcmd = subcommand));
-                        return Ok(ExitHandle::default()
-                            .ring(true)
-                            .status(exit_handle::ExitStatus::Fail));
-                    }
-                }
+                let Some(plugin) = plugin else {
+                    log_error!("{}", fl!("custom-command-unknown", subcmd = subcommand));
+                    return Ok(ExitHandle::default()
+                        .ring(true)
+                        .status(exit_handle::ExitStatus::Fail));
+                };
 
                 info!("{}", fl!("custom-command-applet-exec", subcmd = subcommand));
                 let mut process = &mut Command::new(plugin);

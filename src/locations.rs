@@ -20,24 +20,15 @@ pub fn oma_config_file() -> PathBuf {
     }
 }
 
-/// oma's system plugin directory.
-pub fn libexec_dir() -> PathBuf {
+/// Plugin directories to search, in priority order.
+pub fn plugin_dirs() -> Vec<PathBuf> {
     if is_termux() {
-        prefix().join("libexec")
+        vec![prefix().join("libexec")]
     } else {
-        PathBuf::from("/usr/libexec")
-    }
-}
-
-/// oma's local plugin directory.
-///
-/// On Termux the prefix is already the local installation tree, so this is
-/// the same as [`libexec_dir`].
-pub fn local_libexec_dir() -> PathBuf {
-    if is_termux() {
-        libexec_dir()
-    } else {
-        PathBuf::from("/usr/local/libexec")
+        vec![
+            PathBuf::from("/usr/local/libexec"),
+            PathBuf::from("/usr/libexec"),
+        ]
     }
 }
 
@@ -62,13 +53,18 @@ mod tests {
     fn plugin_dirs_follow_the_host_layout() {
         #[cfg(not(feature = "termux"))]
         {
-            assert_eq!(libexec_dir(), PathBuf::from("/usr/libexec"));
-            assert_eq!(local_libexec_dir(), PathBuf::from("/usr/local/libexec"));
+            assert_eq!(
+                plugin_dirs(),
+                vec![
+                    PathBuf::from("/usr/local/libexec"),
+                    PathBuf::from("/usr/libexec")
+                ]
+            );
         }
 
         #[cfg(feature = "termux")]
         {
-            assert_eq!(local_libexec_dir(), libexec_dir());
+            assert_eq!(plugin_dirs(), vec![prefix().join("libexec")]);
         }
     }
 }
