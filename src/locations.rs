@@ -29,8 +29,15 @@ pub fn libexec_dir() -> PathBuf {
 }
 
 /// oma's local plugin directory.
+///
+/// On Termux the prefix is already the local installation tree, so this is
+/// the same as [`libexec_dir`].
 pub fn local_libexec_dir() -> PathBuf {
-    host_path(Path::new("/"), "/usr/local/libexec")
+    if is_termux() {
+        libexec_dir()
+    } else {
+        host_path(Path::new("/"), "/usr/local/libexec")
+    }
 }
 
 /// The oma lock file under the given root.
@@ -41,5 +48,26 @@ pub fn lock_file(rootfs: &Path) -> PathBuf {
         rootfs.join("var/run/lock/oma.lock")
     } else {
         rootfs.join("run/lock/oma.lock")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[cfg(not(feature = "termux"))]
+    use std::path::PathBuf;
+
+    #[test]
+    fn plugin_dirs_follow_the_host_layout() {
+        #[cfg(not(feature = "termux"))]
+        {
+            assert_eq!(libexec_dir(), PathBuf::from("/usr/libexec"));
+            assert_eq!(local_libexec_dir(), PathBuf::from("/usr/local/libexec"));
+        }
+
+        #[cfg(feature = "termux")]
+        {
+            assert_eq!(local_libexec_dir(), libexec_dir());
+        }
     }
 }
