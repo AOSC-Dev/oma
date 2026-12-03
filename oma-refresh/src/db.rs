@@ -268,10 +268,11 @@ impl OmaRefresh {
         Ok(res.success)
     }
 
-    fn policy_paths(&self) -> PolicyPaths {
-        self.policy_paths
-            .clone()
-            .unwrap_or_else(|| PolicyPaths::for_rootfs(&self.source))
+    fn policy_paths(&self) -> Cow<'_, PolicyPaths> {
+        match &self.policy_paths {
+            Some(paths) => Cow::Borrowed(paths),
+            None => Cow::Owned(PolicyPaths::for_rootfs(&self.source)),
+        }
     }
 
     fn init_apt_config(&mut self) -> AptConfig {
