@@ -5,10 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use oma_utils::{
-    is_termux,
-    prefix::{host_path, prefix},
-};
+use oma_utils::{is_termux, prefix::prefix};
 
 /// Configuration file used by non-Termux builds.
 const SYSTEM_CONFIG_FILE: &str = "/etc/oma.toml";
@@ -25,7 +22,11 @@ pub fn oma_config_file() -> PathBuf {
 
 /// oma's system plugin directory.
 pub fn libexec_dir() -> PathBuf {
-    host_path(Path::new("/"), "/usr/libexec")
+    if is_termux() {
+        prefix().join("libexec")
+    } else {
+        PathBuf::from("/usr/libexec")
+    }
 }
 
 /// oma's local plugin directory.
@@ -36,7 +37,7 @@ pub fn local_libexec_dir() -> PathBuf {
     if is_termux() {
         libexec_dir()
     } else {
-        host_path(Path::new("/"), "/usr/local/libexec")
+        PathBuf::from("/usr/local/libexec")
     }
 }
 
