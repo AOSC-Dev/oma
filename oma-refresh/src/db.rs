@@ -1096,10 +1096,7 @@ fn dpkg_arch_path(apt_cfg: &AptConfig) -> PathBuf {
     // dpkg's `arch` file lives next to the status file, whose path apt
     // exposes as `Dir::State::status`.
     let status = apt_cfg.get_file("Dir::State::status", "var/lib/dpkg/status");
-    Path::new(&status)
-        .parent()
-        .map(|dir| dir.join("arch"))
-        .unwrap_or_else(|| PathBuf::from(status))
+    Path::new(&status).with_file_name("arch").to_path_buf()
 }
 
 #[cfg(test)]
