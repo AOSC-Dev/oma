@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::env::args;
 use std::ffi::CString;
 use std::io;
@@ -24,6 +25,7 @@ mod error;
 mod exit_handle;
 mod install_progress;
 mod lang;
+mod locations;
 mod logger;
 mod menu;
 mod pb;
@@ -43,7 +45,7 @@ use i18n_embed::{DesktopLanguageRequester, Localizer};
 use lang::LANGUAGE_LOADER;
 use oma_console::{terminal::wrap_content, writer::Writer};
 use oma_logger::{debug, error as log_error, info, warn};
-use oma_utils::{OsRelease, is_ci, is_termux};
+use oma_utils::{OsRelease, is_ci};
 use tokio::runtime::Runtime;
 use tui::Tui;
 
@@ -142,7 +144,7 @@ pub struct GlobalOptions {
     #[arg(short, long, action = ArgAction::Version, help = fl!("clap-version-help"))]
     version: Option<bool>,
     /// Set sysroot target directory
-    #[arg(long, global = true, default_value = sysroot_default_value(), env = "OMA_SYSROOT", help = fl!("clap-sysroot-help"))]
+    #[arg(long, global = true, default_value = &**SYSROOT_DEFAULT, env = "OMA_SYSROOT", help = fl!("clap-sysroot-help"))]
     sysroot: PathBuf,
     /// Set apt options
     #[arg(long, short = 'o', global = true, action = ArgAction::Append, help = fl!("clap-apt-options-help"))]
@@ -299,8 +301,10 @@ fn try_main(mut config: OmaConfig, matches: ArgMatches) -> Result<ExitHandle, Ou
         Some(subcmd) => subcmd.execute(config),
         None => {
             if let Some((subcommand, args)) = matches.subcommand() {
-                let mut plugin = Path::new("/usr/local/libexec").join(format!("oma-{subcommand}"));
-                let plugin_fallback = Path::new("/usr/libexec").join(format!("oma-{subcommand}"));
+                let mut plugin =
+                    crate::locations::local_libexec_dir().join(format!("oma-{subcommand}"));
+                let plugin_fallback =
+                    crate::locations::libexec_dir().join(format!("oma-{subcommand}"));
 
                 if !plugin.is_file() {
                     plugin = plugin_fallback;
@@ -382,13 +386,16 @@ fn display_error(e: OutputError) -> io::Result<()> {
 
 #[inline]
 pub fn get_lock(sysroot: &Path) -> &Path {
-    LOCK.get_or_init(|| sysroot.join("run/lock/oma.lock"))
+    LOCK.get_or_init(|| crate::locations::lock_file(sysroot))
 }
 
-fn sysroot_default_value() -> &'static str {
-    if is_termux() {
-        "/data/data/com.termux/files/usr/"
-    } else {
-        "/"
+static SYSROOT_DEFAULT: LazyLock<Cow<'static, str>> = LazyLock::new(|| {
+    #[cfg(feature = "termux")]
+    {
+        Cow::Owned(format!("{}/", oma_utils::prefix::prefix().display()))
     }
-}
+    #[cfg(not(feature = "termux"))]
+    {
+        Cow::Borrowed("/")
+    }
+});

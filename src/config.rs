@@ -1,6 +1,9 @@
 use std::sync::{Arc, OnceLock};
 use std::{borrow::Cow, path::PathBuf};
 
+#[cfg(feature = "termux")]
+use std::path::Path;
+
 use apt_auth_config::AuthConfig;
 use clap::ColorChoice;
 use oma_apt_pkg::AptConfig;
@@ -249,6 +252,16 @@ impl OmaConfig {
         // file at /var/lib/dpkg/status instead of $PREFIX/var/lib/dpkg/status.
         cfg.set("Dir", &self.sysroot.to_string_lossy());
 
+        #[cfg(feature = "termux")]
+        {
+            // The pure-Rust AptConfig starts from generic FHS defaults.
+            // Termux's apt layout differs for the cache and tool paths;
+            // initialize them once here so every reader still consumes apt
+            // config. Dir::Etc and Dir::State stay relative to `Dir` (the
+            // sysroot), so they follow --sysroot.
+            apply_termux_apt_paths(&mut cfg, &oma_utils::prefix::prefix());
+        }
+
         for kv in &self.apt_options {
             let (k, v) = kv.split_once('=').unwrap_or((kv.as_str(), ""));
             cfg.set(k, v);
@@ -322,5 +335,64 @@ impl OmaConfig {
     #[cfg(feature = "aosc-common")]
     pub fn update_from_cli_no_refresh_topics(&mut self, cli_no_refresh_topics: bool) {
         self.no_refresh_topics |= cli_no_refresh_topics;
+    }
+}
+
+#[cfg(feature = "termux")]
+fn apply_termux_apt_paths(cfg: &mut AptConfig, prefix: &Path) {
+    // Resolve the values apt already initialized below the Termux prefix;
+    // don't spell apt's suffixes here. `Dir::Cache::archives` is relative to
+    // `Dir::Cache`, and `Dir::Etc`/`Dir::State` stay relative to `Dir`.
+    let cache = cfg.get("Dir::Cache", "");
+    cfg.set(
+        "Dir::Cache",
+        &oma_utils::prefix::host_path_from(prefix, &cache)
+            .to_string_lossy()
+            .to_string(),
+    );
+
+    for key in ["Dir::Bin::methods", "Dir::Bin::dpkg"] {
+        let value = cfg.get(key, "");
+        cfg.set(
+            key,
+            &oma_utils::prefix::host_path_from(prefix, &value)
+                .to_string_lossy()
+                .to_string(),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(feature = "termux")]
+    use super::apply_termux_apt_paths;
+    #[cfg(feature = "termux")]
+    use oma_apt_pkg::AptConfig;
+    #[cfg(feature = "termux")]
+    use std::path::Path;
+
+    #[cfg(feature = "termux")]
+    #[test]
+    fn termux_apt_paths_are_initialized_from_the_prefix() {
+        let mut cfg = AptConfig::new();
+        cfg.init_defaults().unwrap();
+        apply_termux_apt_paths(&mut cfg, Path::new("/data/data/com.termux/files/usr"));
+
+        assert_eq!(
+            cfg.get_dir("Dir::Cache", ""),
+            "/data/data/com.termux/files/usr/var/cache/apt/"
+        );
+        assert_eq!(
+            cfg.get_dir("Dir::Cache::archives", ""),
+            "/data/data/com.termux/files/usr/var/cache/apt/archives/"
+        );
+        assert_eq!(
+            cfg.get_dir("Dir::Bin::methods", ""),
+            "/data/data/com.termux/files/usr/lib/apt/methods/"
+        );
+        assert_eq!(
+            cfg.get("Dir::Bin::dpkg", ""),
+            "/data/data/com.termux/files/usr/bin/dpkg"
+        );
     }
 }

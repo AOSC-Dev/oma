@@ -4,6 +4,7 @@ use std::{
     fmt,
     io::{self, IsTerminal, Write},
     ops::Deref,
+    path::PathBuf,
     sync::LazyLock,
     time::{Duration, Instant},
 };
@@ -654,7 +655,17 @@ fn handle_download_error(file_name: String, is_refresh: bool, error: SingleDownl
             info!("{}", fl!("auth-need-permission"));
         } else {
             info!("{}", fl!("lack-auth-config-1"));
-            info!("{}", fl!("lack-auth-config-2"));
+            info!(
+                "{}",
+                fl!(
+                    "lack-auth-config-2",
+                    path = PathBuf::from(oma_pm::oma_apt::raw::config::find_dir(
+                        "Dir::Etc::netrcparts".to_string(),
+                        "auth.conf.d".to_string(),
+                    ))
+                    .display()
+                )
+            );
         }
     }
 
