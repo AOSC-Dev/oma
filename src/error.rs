@@ -616,8 +616,12 @@ pub fn oma_apt_error_to_output(err: OmaAptError) -> OutputError {
         OmaAptError::PtrIsNone(_) => err.to_string().into(),
         OmaAptError::ChecksumError(e) => e.into(),
         OmaAptError::Features => fl!("features-abort").into(),
-        OmaAptError::DpkgTriggers(e) => {
-            OutputError::with_source(fl!("dpkg-triggers-only-a-non-zero"), e)
+        OmaAptError::ApplyDpkgStatus(apt_errors) => {
+            error!("Failed to apply dpkg status corrections");
+
+            for_each_display_apt_err_messages(apt_errors);
+
+            OutputError::already_reported()
         }
         OmaAptError::FailedToDownload(len) => fl!("download-failed-with-len", len = len).into(),
         OmaAptError::CreateCache(apt_errors) => {
