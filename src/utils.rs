@@ -1,5 +1,16 @@
 use oma_pm::oma_apt;
-use std::path::PathBuf;
+use oma_repo_verify::PolicyPaths;
+use std::path::{Path, PathBuf};
+
+/// Sequoia policy configuration paths for `sysroot`, honouring the Termux
+/// layout where `/usr` lives directly below the prefix.
+pub fn policy_paths(sysroot: &Path) -> PolicyPaths {
+    if oma_utils::is_termux() {
+        PolicyPaths::for_prefix(oma_utils::prefix::prefix())
+    } else {
+        PolicyPaths::for_rootfs(sysroot)
+    }
+}
 
 #[inline]
 pub fn get_lists_dir() -> PathBuf {

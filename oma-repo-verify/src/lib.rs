@@ -39,8 +39,8 @@ pub enum VerifyError {
     CertParseFileError(String, anyhow::Error),
     #[error("Cert file is bad: {0}")]
     BadCertFile(String, anyhow::Error),
-    #[error("Does not exist: /etc/apt/trusted.gpg.d")]
-    TrustedDirNotExist,
+    #[error("The APT trusted key directory does not exist: {0}")]
+    TrustedDirNotExist(String),
     #[error("Failed to read decoded InRelease file: {0}")]
     FailedToReadInRelease(std::io::Error),
     #[error(transparent)]
@@ -133,17 +133,49 @@ impl VerificationHelper for InReleaseVerifier {
     }
 }
 
+/// Files that configure the sequoia signature policy.
+#[derive(Clone, Debug)]
+pub struct PolicyPaths {
+    /// Distribution crypto policy.
+    pub custom: PathBuf,
+    /// apt's default policy.
+    pub default: PathBuf,
+}
+
+impl PolicyPaths {
+    /// Policy paths below a filesystem root, using the non-Termux layout.
+    pub fn for_rootfs(rootfs: impl AsRef<Path>) -> Self {
+        let rootfs = rootfs.as_ref();
+
+        Self {
+            custom: rootfs.join("etc/crypto-policies/back-ends/apt-sequoia.config"),
+            default: rootfs.join("usr/share/apt/default-sequoia.config"),
+        }
+    }
+
+    /// Policy paths for a prefix where `/usr` maps to `prefix` (Termux).
+    pub fn for_prefix(prefix: impl AsRef<Path>) -> Self {
+        let prefix = prefix.as_ref();
+
+        Self {
+            custom: prefix.join("etc/crypto-policies/back-ends/apt-sequoia.config"),
+            default: prefix.join("share/apt/default-sequoia.config"),
+        }
+    }
+}
+
 /// Verify InRelease PGP signature
 pub fn verify_inrelease_by_sysroot(
     inrelease: &str,
     signed_by: Option<&Signature>,
     rootfs: impl AsRef<Path>,
+    policy_paths: &PolicyPaths,
     trusted: bool,
 ) -> VerifyResult<String> {
     debug!("signed_by: {:?}", signed_by);
 
     let kob = find_certs(rootfs, signed_by)?;
-    let res = verify_inrelease_inner(inrelease, trusted, kob)?;
+    let res = verify_inrelease_inner(inrelease, trusted, kob, policy_paths)?;
 
     Ok(res)
 }
@@ -152,8 +184,9 @@ pub fn verify_inrelease_inner(
     inrelease: &str,
     trusted: bool,
     kob: KeyBlockOrPaths<'_>,
+    policy_paths: &PolicyPaths,
 ) -> Result<String, VerifyError> {
-    let p = POLICY.get_or_init(policy);
+    let p = POLICY.get_or_init(|| policy(policy_paths));
 
     let mut v = VerifierBuilder::from_bytes(inrelease.as_bytes())?.with_policy(
         p,
@@ -171,12 +204,10 @@ pub fn verify_inrelease_inner(
     Ok(res)
 }
 
-fn policy() -> StandardPolicy<'static> {
+fn policy(paths: &PolicyPaths) -> StandardPolicy<'static> {
     let mut p = ConfiguredStandardPolicy::new();
-    let default_configure_path = Path::new("/usr/share/apt/default-sequoia.config");
-    let custom_configure_path = Path::new("/etc/crypto-policies/back-ends/apt-sequoia.config");
 
-    for path in [custom_configure_path, default_configure_path] {
+    for path in [&paths.custom, &paths.default] {
         match p.parse_config_file(path) {
             Ok(true) => {
                 debug!("config file {} loaded", path.display());
@@ -257,10 +288,11 @@ pub fn verify_release_by_sysroot(
     detached: &[u8],
     signed_by: Option<&Signature>,
     rootfs: impl AsRef<Path>,
+    policy_paths: &PolicyPaths,
     trusted: bool,
 ) -> VerifyResult<()> {
     let kob = find_certs(rootfs, signed_by)?;
-    verify_release_inner(release, detached, trusted, kob)?;
+    verify_release_inner(release, detached, trusted, kob, policy_paths)?;
 
     Ok(())
 }
@@ -270,8 +302,9 @@ pub fn verify_release_inner(
     detached: &[u8],
     trusted: bool,
     bop: KeyBlockOrPaths<'_>,
+    policy_paths: &PolicyPaths,
 ) -> Result<(), VerifyError> {
-    let p = POLICY.get_or_init(policy);
+    let p = POLICY.get_or_init(|| policy(policy_paths));
 
     let mut v = DetachedVerifierBuilder::from_bytes(detached)?.with_policy(
         p,
@@ -328,8 +361,9 @@ fn find_certs(
 
 fn find_default_dir_certs(rootfs: &Path) -> Result<Vec<PathBuf>, VerifyError> {
     let mut certs = vec![];
-    let mut dir = std::fs::read_dir(rootfs.join("etc/apt/trusted.gpg.d"))
-        .map_err(|_| VerifyError::TrustedDirNotExist)?
+    let trusted_dir = rootfs.join("etc/apt/trusted.gpg.d");
+    let mut dir = std::fs::read_dir(&trusted_dir)
+        .map_err(|_| VerifyError::TrustedDirNotExist(trusted_dir.display().to_string()))?
         .collect::<Vec<_>>();
     let etc_keyring = std::fs::read_dir(rootfs.join("etc/apt/keyrings"));
 
@@ -352,4 +386,35 @@ fn find_default_dir_certs(rootfs: &Path) -> Result<Vec<PathBuf>, VerifyError> {
     }
 
     Ok(certs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PolicyPaths;
+    use std::path::PathBuf;
+
+    #[test]
+    fn policy_paths_follow_prefix_and_rootfs_layouts() {
+        let prefix = PolicyPaths::for_prefix("/data/data/com.termux/files/usr");
+        assert_eq!(
+            prefix.custom,
+            PathBuf::from(
+                "/data/data/com.termux/files/usr/etc/crypto-policies/back-ends/apt-sequoia.config"
+            )
+        );
+        assert_eq!(
+            prefix.default,
+            PathBuf::from("/data/data/com.termux/files/usr/share/apt/default-sequoia.config")
+        );
+
+        let rootfs = PolicyPaths::for_rootfs("/mnt");
+        assert_eq!(
+            rootfs.custom,
+            PathBuf::from("/mnt/etc/crypto-policies/back-ends/apt-sequoia.config")
+        );
+        assert_eq!(
+            rootfs.default,
+            PathBuf::from("/mnt/usr/share/apt/default-sequoia.config")
+        );
+    }
 }

@@ -1,4 +1,4 @@
-use std::{env, ffi::OsStr, fmt::Display, path::Path, sync::LazyLock};
+use std::{env, ffi::OsStr, fmt::Display, sync::LazyLock};
 
 use clap::{
     Arg, Args, ColorChoice, Command, Parser, Subcommand, builder::Styles, crate_name, crate_version,
@@ -304,14 +304,12 @@ fn custom_subcmds() -> Vec<Command> {
 }
 
 fn list_helpers() -> Result<Vec<String>, anyhow::Error> {
-    let mut plugins_dir: Box<dyn Iterator<Item = _>> =
-        Box::new(Path::new("/usr/libexec").read_dir()?);
-
-    let plugins_local_dir = Path::new("/usr/local/libexec").read_dir();
-
-    if let Ok(plugins_local_dir) = plugins_local_dir {
-        plugins_dir = Box::new(plugins_dir.chain(plugins_local_dir));
-    }
+    let plugins_dir: Box<dyn Iterator<Item = std::io::Result<std::fs::DirEntry>>> = Box::new(
+        crate::locations::plugin_dirs()
+            .into_iter()
+            .filter_map(|dir| dir.read_dir().ok())
+            .flatten(),
+    );
 
     let plugins = plugins_dir
         .filter_map(|x| {
