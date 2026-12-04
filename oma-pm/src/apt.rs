@@ -100,12 +100,17 @@ pub struct OmaApt {
     pub(crate) conn: OnceCell<Connection>,
     sysroot: PathBuf,
     pub(crate) apt_lock: RefCell<Option<AptLockGuard>>,
+    /// Failure of apt's dpkg status corrections, deferred until a transaction
+    /// takes the apt lock so that read-only commands remain usable.
+    dpkg_status_error: RefCell<Option<AptErrors>>,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum OmaAptError {
     #[error("Failed to create packages index cache")]
     CreateCache(AptErrors),
+    #[error("Failed to apply dpkg status corrections")]
+    ApplyDpkgStatus(AptErrors),
     #[error("Path {0} does not exist.")]
     PathNotExist(String),
     #[error("Failed to set upgrade mode")]
@@ -222,7 +227,16 @@ impl OmaApt {
         Self::init_config(args)?;
 
         let cache = new_cache!(&local_debs).map_err(OmaAptError::CreateCache)?;
-        cache.depcache().apply_status();
+        // Apply apt's corrections for packages in non-ok dpkg states
+        // (half-installed packages are marked for removal, unpacked or
+        // half-configured ones are kept so that apt's `--configure --pending`
+        // can finish them). A failure is deferred to the transaction path so
+        // that read-only commands keep working on a broken system.
+        let dpkg_status_error = if cache.depcache().apply_status() {
+            None
+        } else {
+            Some(AptErrors::new())
+        };
         cache.depcache().mark_and_sweep();
 
         Ok(Self {
@@ -238,6 +252,7 @@ impl OmaApt {
             conn: OnceCell::new(),
             sysroot: sysroot.into(),
             apt_lock: RefCell::new(None),
+            dpkg_status_error: RefCell::new(dpkg_status_error),
         })
     }
 
@@ -872,6 +887,10 @@ impl OmaApt {
     }
 
     pub fn ensure_apt_frontend_locked(&self) -> OmaAptResult<()> {
+        if let Some(errors) = self.dpkg_status_error.borrow_mut().take() {
+            return Err(OmaAptError::ApplyDpkgStatus(errors));
+        }
+
         let mut lock_slot = self.apt_lock.borrow_mut();
         if lock_slot.is_none() {
             let guard = AptLockGuard::acquire()?;
