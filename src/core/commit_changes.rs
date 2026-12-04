@@ -347,10 +347,10 @@ fn fix_broken(
             apt.fix_resolver_broken();
         }
 
-        if fix_dpkg_status && apt.dpkg_journal_dirty() {
+        if fix_dpkg_status && apt.dpkg_state_needs_repair() {
             pb.finish_and_clear();
             info!("{}", fl!("fixing-status"));
-            apt.repair_dpkg_journal()?;
+            apt.repair_dpkg_state()?;
         }
 
         if solver == "3.0" && is_upgrade {

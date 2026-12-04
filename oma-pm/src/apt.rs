@@ -696,24 +696,42 @@ impl OmaApt {
         dpkg_journal_dirty(Path::new(&self.sysroot()))
     }
 
-    /// Replay dpkg's journal if the last run was interrupted.
+    /// Whether dpkg has unfinished work that a plain apt transaction would
+    /// not necessarily pick up.
+    ///
+    /// A dirty journal is the obvious case. Packages can also be left
+    /// unpacked, half-configured or with pending triggers while the journal is
+    /// empty (for example after a `dpkg --no-triggers` run); apt only finishes
+    /// them when it happens to run dpkg, so a transaction with nothing to do
+    /// would leave them behind. `dpkg --configure -a` completes all of them.
+    pub fn dpkg_state_needs_repair(&self) -> bool {
+        if self.dpkg_journal_dirty() {
+            return true;
+        }
+
+        self.cache
+            .packages(&PackageSort::default().installed())
+            .any(|pkg| state_needs_repair(pkg.current_state()))
+    }
+
+    /// Complete the dpkg states detected by [`Self::dpkg_state_needs_repair`].
     ///
     /// Must run before [`Self::ensure_apt_frontend_locked`], since apt refuses
     /// to lock while `/var/lib/dpkg/updates` is non-empty.
     /// `dpkg --configure -a` replays the journal, configures pending packages
     /// and processes pending triggers in one run, so no separate
     /// `--triggers-only` pass is needed.
-    pub fn repair_dpkg_journal(&self) -> OmaAptResult<()> {
+    pub fn repair_dpkg_state(&self) -> OmaAptResult<()> {
         if self.dry_run {
-            debug!("In dry-run mode, no dpkg journal repair");
+            debug!("In dry-run mode, no dpkg state repair");
             return Ok(());
         }
 
-        if !self.dpkg_journal_dirty() {
+        if !self.dpkg_state_needs_repair() {
             return Ok(());
         }
 
-        debug!("dpkg journal is dirty, replaying it");
+        debug!("dpkg has unfinished state, running `dpkg --configure -a'");
         self.run_dpkg_configure()
     }
 
@@ -1168,6 +1186,20 @@ fn dpkg_configure_cmd(sysroot: &str) -> Command {
     cmd
 }
 
+/// Whether a package state is finished by `dpkg --configure -a`.
+///
+/// `HalfInstalled` is intentionally absent: dpkg skips such packages, and
+/// apt's `apply_status()` marks them for removal instead.
+fn state_needs_repair(state: PkgCurrentState) -> bool {
+    matches!(
+        state,
+        PkgCurrentState::UnPacked
+            | PkgCurrentState::HalfConfigured
+            | PkgCurrentState::TriggersAwaited
+            | PkgCurrentState::TriggersPending
+    )
+}
+
 /// Whether dpkg's journal directory (`var/lib/dpkg/updates`) is non-empty,
 /// i.e. whether the last dpkg run was interrupted.
 fn dpkg_journal_dirty(sysroot: &Path) -> bool {
@@ -1620,5 +1652,26 @@ mod tests {
             .collect();
 
         assert_eq!(args, ["--root", "/tmp/root", "--configure", "-a"]);
+    }
+
+    #[test]
+    fn detects_states_finished_by_configure_pending() {
+        for state in [
+            PkgCurrentState::UnPacked,
+            PkgCurrentState::HalfConfigured,
+            PkgCurrentState::TriggersAwaited,
+            PkgCurrentState::TriggersPending,
+        ] {
+            assert!(state_needs_repair(state));
+        }
+
+        for state in [
+            PkgCurrentState::Installed,
+            PkgCurrentState::HalfInstalled,
+            PkgCurrentState::ConfigFiles,
+            PkgCurrentState::NotInstalled,
+        ] {
+            assert!(!state_needs_repair(state));
+        }
     }
 }
