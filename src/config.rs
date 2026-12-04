@@ -345,7 +345,8 @@ fn apply_termux_apt_paths(cfg: &mut AptConfig, prefix: &Path) {
     cfg.set(
         "Dir::Cache",
         oma_utils::prefix::host_path_from(prefix, &cache)
-            .to_string_lossy().as_ref(),
+            .to_string_lossy()
+            .as_ref(),
     );
 
     for key in ["Dir::Bin::methods", "Dir::Bin::dpkg"] {
@@ -353,7 +354,8 @@ fn apply_termux_apt_paths(cfg: &mut AptConfig, prefix: &Path) {
         cfg.set(
             key,
             oma_utils::prefix::host_path_from(prefix, &value)
-                .to_string_lossy().as_ref(),
+                .to_string_lossy()
+                .as_ref(),
         );
     }
 }
