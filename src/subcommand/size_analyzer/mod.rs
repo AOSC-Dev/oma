@@ -98,7 +98,10 @@ impl CliExecuter for SizeAnalyzer {
             false,
         )?;
 
-        prepare_apt(&mut apt, !no_fix_dpkg_status)?;
+        // The package size overview is also available to non-root users, but
+        // repairing dpkg needs root (except on Termux, where the prefix is
+        // user-owned). Keep the cache preparation either way.
+        prepare_apt(&mut apt, !no_fix_dpkg_status && (is_root() || is_termux()))?;
 
         let mut exit_code = ExitHandle::default();
 
