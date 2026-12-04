@@ -142,8 +142,6 @@ pub enum OmaAptError {
     FailedGetAvailableSpace(std::io::Error),
     #[error("Failed to run `dpkg --configure -a': {0}")]
     DpkgFailedConfigure(std::io::Error),
-    #[error("Failed to run `dpkg --triggers-only --pending': {0}")]
-    DpkgTriggers(std::io::Error),
     #[error("Insufficient disk space: {0} needed, but only {1} is available.")]
     DiskSpaceInsufficient(HumanBytes, HumanBytes),
     #[error("Unable to mark package status")]
@@ -674,72 +672,34 @@ impl OmaApt {
         self.cache.fix_broken();
     }
 
-    pub fn fix_dpkg_status(
-        &self,
-        need_reconfigure: bool,
-        need_retriggers: bool,
-    ) -> OmaAptResult<()> {
+    /// Whether dpkg's journal is non-empty, i.e. whether the last dpkg run
+    /// was interrupted.
+    ///
+    /// apt refuses to take its lock (and therefore to run anything) until the
+    /// journal is replayed, see `debSystem::Lock()`'s `CheckUpdates()`.
+    pub fn dpkg_journal_dirty(&self) -> bool {
+        dpkg_journal_dirty(Path::new(&self.sysroot()))
+    }
+
+    /// Replay dpkg's journal if the last run was interrupted.
+    ///
+    /// Must run before [`Self::ensure_apt_frontend_locked`], since apt refuses
+    /// to lock while `/var/lib/dpkg/updates` is non-empty.
+    /// `dpkg --configure -a` replays the journal, configures pending packages
+    /// and processes pending triggers in one run, so no separate
+    /// `--triggers-only` pass is needed.
+    pub fn repair_dpkg_journal(&self) -> OmaAptResult<()> {
         if self.dry_run {
-            debug!("In dry-run mode, no fix dpkg status");
+            debug!("In dry-run mode, no dpkg journal repair");
             return Ok(());
         }
 
-        if need_reconfigure {
-            self.run_dpkg_configure()?;
+        if !self.dpkg_journal_dirty() {
+            return Ok(());
         }
 
-        if need_retriggers {
-            self.run_dpkg_triggers()?;
-        }
-
-        Ok(())
-    }
-
-    pub fn is_needs_fix_dpkg_status(&self) -> Result<(bool, bool), OmaAptError> {
-        let sort = PackageSort::default().installed();
-        let pkgs = self.cache.packages(&sort);
-        let mut need_reconfigure = false;
-        let mut need_retriggers = false;
-        let dpkg_update_path = Path::new(&self.sysroot()).join("var/lib/dpkg/updates");
-
-        if dpkg_update_path
-            .read_dir()
-            .is_ok_and(|dir| dir.count() != 0)
-        {
-            need_reconfigure = true;
-            need_retriggers = true;
-        } else {
-            for pkg in pkgs {
-                if pkg.current_state() == PkgCurrentState::Installed {
-                    continue;
-                }
-
-                debug!(
-                    "pkg {} current state is {:?}",
-                    pkg.fullname(true),
-                    pkg.current_state()
-                );
-                match pkg.current_state() {
-                    PkgCurrentState::NotInstalled | PkgCurrentState::HalfInstalled => {
-                        pkg.mark_reinstall(true);
-                    }
-                    PkgCurrentState::HalfConfigured | PkgCurrentState::UnPacked => {
-                        need_reconfigure = true;
-                    }
-                    PkgCurrentState::TriggersAwaited | PkgCurrentState::TriggersPending => {
-                        need_retriggers = true;
-                    }
-                    _ => continue,
-                }
-            }
-        }
-
-        debug!(
-            "need_reconfigure: {} need_retriggers: {}",
-            need_reconfigure, need_retriggers
-        );
-
-        Ok((need_reconfigure, need_retriggers))
+        debug!("dpkg journal is dirty, replaying it");
+        self.run_dpkg_configure()
     }
 
     /// Resolve apt dependencies
@@ -809,25 +769,7 @@ impl OmaApt {
     pub(crate) fn run_dpkg_configure(&self) -> OmaAptResult<()> {
         debug!("Running `dpkg --configure -a' ...");
 
-        let cmd = Command::new("dpkg")
-            .arg("--root")
-            .arg(self.sysroot())
-            .arg("--configure")
-            .arg("-a")
-            .spawn()
-            .map_err(OmaAptError::DpkgFailedConfigure)?;
-
-        dpkg_exit_status(cmd)
-    }
-
-    pub(crate) fn run_dpkg_triggers(&self) -> OmaAptResult<()> {
-        debug!("Running `dpkg --triggers-only -a' ...");
-
-        let cmd = Command::new("dpkg")
-            .arg("--root")
-            .arg(self.sysroot())
-            .arg("--triggers-only")
-            .arg("-a")
+        let cmd = dpkg_configure_cmd(&self.sysroot())
             .spawn()
             .map_err(OmaAptError::DpkgFailedConfigure)?;
 
@@ -1198,6 +1140,22 @@ impl OmaApt {
 
         Ok(())
     }
+}
+
+/// Build the `dpkg --configure -a` command for the given sysroot.
+fn dpkg_configure_cmd(sysroot: &str) -> Command {
+    let mut cmd = Command::new("dpkg");
+    cmd.arg("--root").arg(sysroot).arg("--configure").arg("-a");
+    cmd
+}
+
+/// Whether dpkg's journal directory (`var/lib/dpkg/updates`) is non-empty,
+/// i.e. whether the last dpkg run was interrupted.
+fn dpkg_journal_dirty(sysroot: &Path) -> bool {
+    sysroot
+        .join("var/lib/dpkg/updates")
+        .read_dir()
+        .is_ok_and(|dir| dir.count() != 0)
 }
 
 fn dpkg_exit_status(mut cmd: std::process::Child) -> Result<(), OmaAptError> {
@@ -1614,3 +1572,4 @@ fn broken_pkg(cache: &Cache, pkg: &Package, now: bool) -> Vec<Vec<BrokenPackage>
 
     result
 }
+

@@ -616,9 +616,6 @@ pub fn oma_apt_error_to_output(err: OmaAptError) -> OutputError {
         OmaAptError::PtrIsNone(_) => err.to_string().into(),
         OmaAptError::ChecksumError(e) => e.into(),
         OmaAptError::Features => fl!("features-abort").into(),
-        OmaAptError::DpkgTriggers(e) => {
-            OutputError::with_source(fl!("dpkg-triggers-only-a-non-zero"), e)
-        }
         OmaAptError::FailedToDownload(len) => fl!("download-failed-with-len", len = len).into(),
         OmaAptError::CreateCache(apt_errors) => {
             error!("{}", fl!("failed-create-pkg-index-cache"));
