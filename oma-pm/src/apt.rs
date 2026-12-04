@@ -1592,3 +1592,33 @@ fn broken_pkg(cache: &Cache, pkg: &Package, now: bool) -> Vec<Vec<BrokenPackage>
     result
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn detects_dirty_dpkg_journal() {
+        let root = std::env::temp_dir().join(format!("oma-dpkg-journal-{}", std::process::id()));
+        let updates = root.join("var/lib/dpkg/updates");
+        fs::create_dir_all(&updates).unwrap();
+
+        assert!(!dpkg_journal_dirty(&root));
+
+        fs::write(updates.join("0000"), b"Package: foo\n").unwrap();
+        assert!(dpkg_journal_dirty(&root));
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn replays_the_journal_with_configure_pending() {
+        let cmd = dpkg_configure_cmd("/tmp/root");
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+
+        assert_eq!(args, ["--root", "/tmp/root", "--configure", "-a"]);
+    }
+}
