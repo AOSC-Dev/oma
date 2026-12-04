@@ -46,6 +46,7 @@ use lang::LANGUAGE_LOADER;
 use oma_console::{terminal::wrap_content, writer::Writer};
 use oma_logger::{debug, error as log_error, info, warn};
 use oma_utils::{OsRelease, is_ci, is_termux};
+#[cfg(any(feature = "dbus", feature = "aosc-common"))]
 use tokio::runtime::Runtime;
 use tui::Tui;
 
@@ -66,6 +67,7 @@ use anyhow::Chain;
 static NOT_DISPLAY_ABORT: AtomicBool = AtomicBool::new(false);
 static NOT_ALLOW_CTRLC: AtomicBool = AtomicBool::new(false);
 static DEFAULT_USER_AGENT: &str = concat!("oma/", env!("CARGO_PKG_VERSION"));
+#[cfg(any(feature = "dbus", feature = "aosc-common"))]
 static RT: LazyLock<Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()

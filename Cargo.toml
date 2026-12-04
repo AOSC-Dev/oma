@@ -52,7 +52,7 @@ clap-i18n-richformatter = { workspace = true }
 debversion = { workspace = true }
 which = { workspace = true }
 rayon = { workspace = true }
-humantime = { workspace = true }
+humantime = { workspace = true, optional = true }
 env_filter = { workspace = true }
 terminfo = { workspace = true }
 digest-io = { workspace = true }
@@ -230,6 +230,7 @@ tree-sitter-apt-config = { version = "0.1.0", path = "./tree-sitter-apt-config" 
 # Shared AOSC OS integration used by both the regular and Afterglow profiles.
 aosc-common = [
     "dep:oma-topics",
+    "dep:humantime",
     "oma-refresh/aosc",
     "oma-pm/aosc",
     "oma-contents/aosc",
