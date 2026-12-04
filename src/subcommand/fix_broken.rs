@@ -8,7 +8,7 @@ use crate::{
     exit_handle::ExitHandle, fl, root::root,
 };
 
-use super::utils::lock_oma;
+use super::utils::{lock_oma, prepare_apt};
 use crate::args::CliExecuter;
 
 #[derive(Debug, Args)]
@@ -65,13 +65,13 @@ impl CliExecuter for FixBroken {
             .dpkg_force_confnew(force_confnew)
             .another_apt_options(&config.apt_options)
             .build();
-        let apt = OmaApt::new(vec![], oma_apt_args, config.dry_run)?;
+        let mut apt = OmaApt::new(vec![], oma_apt_args, config.dry_run)?;
+        prepare_apt(&mut apt, !no_fix_dpkg_status)?;
 
         CommitChanges::builder()
             .apt(apt)
             .no_fixbroken(false)
             .is_fixbroken(true)
-            .fix_dpkg_status(!no_fix_dpkg_status)
             .yes(false)
             .autoremove(autoremove)
             .remove_config(remove_config)

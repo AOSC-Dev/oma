@@ -22,7 +22,7 @@ use crate::exit_handle::ExitStatus;
 use crate::subcommand::history_tui::HistorySelectTui;
 use crate::{error::OutputError, fl, root::root};
 
-use super::utils::{handle_no_result, lock_oma};
+use super::utils::{handle_no_result, lock_oma, prepare_apt};
 use crate::args::CliExecuter;
 
 #[derive(Debug, Args)]
@@ -154,6 +154,7 @@ impl CliExecuter for Undo {
             .build();
 
         let mut apt = OmaApt::new(vec![], oma_apt_args, false)?;
+        prepare_apt(&mut apt, !no_fix_dpkg_status)?;
 
         let mut remove = vec![];
         let mut install = vec![];
@@ -228,7 +229,6 @@ impl CliExecuter for Undo {
             .apt(apt)
             .is_undo(true)
             .no_fixbroken(no_fixbroken)
-            .fix_dpkg_status(!no_fix_dpkg_status)
             .yes(false)
             .remove_config(remove_config)
             .autoremove(autoremove)

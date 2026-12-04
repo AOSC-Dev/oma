@@ -18,7 +18,7 @@ use crate::menu::dialoguer_result;
 use crate::pb::ProgressBar;
 use crate::{error::OutputError, root::root};
 
-use super::utils::{handle_no_result, lock_oma};
+use super::utils::{handle_no_result, lock_oma, prepare_apt};
 use crate::args::CliExecuter;
 
 #[derive(Debug, Args)]
@@ -167,6 +167,7 @@ impl CliExecuter for Remove {
             .build();
 
         let mut apt = OmaApt::new(vec![], oma_apt_args, config.dry_run)?;
+        prepare_apt(&mut apt, fix_dpkg_status)?;
         let matcher = PackagesMatcher::builder()
             .cache(&apt.cache)
             .filter_candidate(false)
@@ -210,7 +211,6 @@ impl CliExecuter for Remove {
             .yes(yes)
             .remove_config(remove_config)
             .autoremove(!no_autoremove)
-            .fix_dpkg_status(fix_dpkg_status)
             .config(&config)
             .no_clean(no_clean)
             .build()
