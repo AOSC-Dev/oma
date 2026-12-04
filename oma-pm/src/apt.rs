@@ -83,6 +83,8 @@ pub struct OmaAptArgs<'a> {
 pub struct OmaApt {
     /// Summary of all the apt operations in rust-apt.
     pub cache: Cache,
+    /// Local .deb paths the cache was built from, kept for cache reloads.
+    local_debs: Vec<String>,
     /// The set of packages to be autoremoved.
     autoremove: HashSet<usize>,
     /// Toggle for dry-run mode.
@@ -100,9 +102,6 @@ pub struct OmaApt {
     pub(crate) conn: OnceCell<Connection>,
     sysroot: PathBuf,
     pub(crate) apt_lock: RefCell<Option<AptLockGuard>>,
-    /// Failure of apt's dpkg status corrections, deferred until a transaction
-    /// takes the apt lock so that read-only commands remain usable.
-    dpkg_status_error: RefCell<Option<AptErrors>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -227,20 +226,10 @@ impl OmaApt {
         Self::init_config(args)?;
 
         let cache = new_cache!(&local_debs).map_err(OmaAptError::CreateCache)?;
-        // Apply apt's corrections for packages in non-ok dpkg states
-        // (half-installed packages are marked for removal, unpacked or
-        // half-configured ones are kept so that apt's `--configure --pending`
-        // can finish them). A failure is deferred to the transaction path so
-        // that read-only commands keep working on a broken system.
-        let dpkg_status_error = if cache.depcache().apply_status() {
-            None
-        } else {
-            Some(AptErrors::new())
-        };
-        cache.depcache().mark_and_sweep();
 
         Ok(Self {
             cache,
+            local_debs,
             autoremove: HashSet::with_hasher(ahash::RandomState::new()),
             dry_run,
             select_pkgs: HashSet::with_hasher(ahash::RandomState::new()),
@@ -252,7 +241,6 @@ impl OmaApt {
             conn: OnceCell::new(),
             sysroot: sysroot.into(),
             apt_lock: RefCell::new(None),
-            dpkg_status_error: RefCell::new(dpkg_status_error),
         })
     }
 
@@ -714,25 +702,34 @@ impl OmaApt {
             .any(|pkg| state_needs_repair(pkg.current_state()))
     }
 
-    /// Complete the dpkg states detected by [`Self::dpkg_state_needs_repair`].
+    /// Prepare the cache for a transaction.
     ///
-    /// Must run before [`Self::ensure_apt_frontend_locked`], since apt refuses
-    /// to lock while `/var/lib/dpkg/updates` is non-empty.
-    /// `dpkg --configure -a` replays the journal, configures pending packages
-    /// and processes pending triggers in one run, so no separate
-    /// `--triggers-only` pass is needed.
-    pub fn repair_dpkg_state(&self) -> OmaAptResult<()> {
-        if self.dry_run {
-            debug!("In dry-run mode, no dpkg state repair");
-            return Ok(());
+    /// Completes the dpkg states detected by
+    /// [`Self::dpkg_state_needs_repair`] before apt takes its lock (apt refuses
+    /// to lock while `/var/lib/dpkg/updates` is non-empty), then rebuilds the
+    /// cache, since replaying the journal changes the on-disk state.
+    ///
+    /// Finally applies apt's corrections for packages in non-ok dpkg states.
+    /// Must be called before marking any package, so that user requests are
+    /// applied on top of the corrected state (apt's `CheckDeps()` order).
+    pub fn prepare(&mut self, fix_dpkg_journal: bool) -> OmaAptResult<()> {
+        if fix_dpkg_journal && !self.dry_run && self.dpkg_state_needs_repair() {
+            debug!("dpkg has unfinished state, running `dpkg --configure -a'");
+            self.run_dpkg_configure()?;
+            self.reload_cache()?;
         }
 
-        if !self.dpkg_state_needs_repair() {
-            return Ok(());
+        if !self.cache.depcache().apply_status() {
+            return Err(OmaAptError::ApplyDpkgStatus(AptErrors::new()));
         }
+        self.cache.depcache().mark_and_sweep();
 
-        debug!("dpkg has unfinished state, running `dpkg --configure -a'");
-        self.run_dpkg_configure()
+        Ok(())
+    }
+
+    fn reload_cache(&mut self) -> OmaAptResult<()> {
+        self.cache = new_cache!(&self.local_debs).map_err(OmaAptError::CreateCache)?;
+        Ok(())
     }
 
     /// Resolve apt dependencies
@@ -905,10 +902,6 @@ impl OmaApt {
     }
 
     pub fn ensure_apt_frontend_locked(&self) -> OmaAptResult<()> {
-        if let Some(errors) = self.dpkg_status_error.borrow_mut().take() {
-            return Err(OmaAptError::ApplyDpkgStatus(errors));
-        }
-
         let mut lock_slot = self.apt_lock.borrow_mut();
         if lock_slot.is_none() {
             let guard = AptLockGuard::acquire()?;

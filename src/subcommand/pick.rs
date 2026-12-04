@@ -20,7 +20,7 @@ use crate::{
 use crate::{fl, root::root};
 use anyhow::anyhow;
 
-use super::utils::lock_oma;
+use super::utils::{lock_oma, prepare_apt};
 use crate::args::CliExecuter;
 
 #[derive(Debug, Args)]
@@ -103,6 +103,7 @@ impl CliExecuter for Pick {
             .build();
 
         let mut apt = OmaApt::new(vec![], oma_apt_args, config.dry_run)?;
+        prepare_apt(&mut apt, !no_fix_dpkg_status)?;
 
         let pkg = apt
             .cache
@@ -179,7 +180,6 @@ impl CliExecuter for Pick {
         CommitChanges::builder()
             .apt(apt)
             .no_fixbroken(fix_broken)
-            .fix_dpkg_status(!no_fix_dpkg_status)
             .yes(false)
             .remove_config(remove_config)
             .autoremove(autoremove)

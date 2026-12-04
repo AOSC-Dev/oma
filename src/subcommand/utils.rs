@@ -21,6 +21,7 @@ use oma_contents::searcher::Mode;
 use oma_contents::searcher::search;
 use oma_logger::{debug, error, info};
 use oma_pm::CustomDownloadMessage;
+use oma_pm::apt::OmaApt;
 use oma_utils::GetLockError;
 use oma_utils::get_file_lock;
 
@@ -100,6 +101,22 @@ pub(crate) fn lock_oma(sysroot: impl AsRef<Path>) -> Result<OwnedFd, OutputError
     })?;
 
     Ok(lock)
+}
+
+/// Prepare apt's cache for a transaction.
+///
+/// Replays dpkg's journal when requested and applies apt's corrections for
+/// packages in non-ok dpkg states. Call this before marking any package: apt
+/// applies the user's request on top of the corrected state, and oma should
+/// do the same.
+pub(crate) fn prepare_apt(apt: &mut OmaApt, fix_dpkg_journal: bool) -> Result<(), OutputError> {
+    if fix_dpkg_journal && apt.dpkg_state_needs_repair() {
+        info!("{}", fl!("fixing-status"));
+    }
+
+    apt.prepare(fix_dpkg_journal)?;
+
+    Ok(())
 }
 
 pub fn download_message() -> Option<CustomDownloadMessage> {

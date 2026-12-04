@@ -19,7 +19,7 @@ use crate::fl;
 use crate::root::root;
 
 use super::utils::handle_no_result;
-use super::utils::lock_oma;
+use super::utils::{lock_oma, prepare_apt};
 use crate::args::CliExecuter;
 
 #[derive(Debug, Args)]
@@ -165,6 +165,7 @@ impl CliExecuter for Install {
             .build();
 
         let mut apt = OmaApt::new(local_debs, oma_apt_args, config.dry_run)?;
+        prepare_apt(&mut apt, !no_fix_dpkg_status)?;
         let matcher = PackagesMatcher::builder()
             .cache(&apt.cache)
             .filter_candidate(true)
@@ -194,7 +195,6 @@ impl CliExecuter for Install {
             .yes(yes)
             .remove_config(remove_config)
             .autoremove(autoremove)
-            .fix_dpkg_status(!no_fix_dpkg_status)
             .download_only(download_only)
             .config(&config)
             .no_clean(no_clean)

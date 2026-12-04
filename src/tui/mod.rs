@@ -27,7 +27,7 @@ use crate::{
     error::OutputError,
     fl,
     root::root,
-    subcommand::utils::lock_oma,
+    subcommand::utils::{lock_oma, prepare_apt},
 };
 
 mod key_binding;
@@ -154,6 +154,7 @@ impl CliExecuter for Tui {
             .build();
 
         let mut apt = OmaApt::new(vec![], oma_apt_args, false)?;
+        prepare_apt(&mut apt, !no_fix_dpkg_status)?;
 
         let pb = ProgressBar::new_spinner(fl!("reading-database"), !config.no_progress());
 
@@ -223,7 +224,6 @@ impl CliExecuter for Tui {
             exit = CommitChanges::builder()
                 .apt(apt)
                 .no_fixbroken(!fix_broken)
-                .fix_dpkg_status(!no_fix_dpkg_status)
                 .yes(false)
                 .remove_config(remove_config)
                 .autoremove(autoremove)
