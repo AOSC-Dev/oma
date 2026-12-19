@@ -143,9 +143,18 @@ impl<'a> Package<'a> {
         self.state.versions_of(self.name, self.arch)
     }
 
-    /// Number of versions.
+    /// Number of distinct versions (records that share an architecture and
+    /// version string, such as an indexed build and a local `.deb` of the
+    /// same identity, count once).
     pub fn version_count(&self) -> usize {
-        self.versions().len()
+        let mut identities: Vec<_> = self
+            .versions()
+            .iter()
+            .map(|version| (version.arch(), version.version()))
+            .collect();
+        identities.sort_unstable();
+        identities.dedup();
+        identities.len()
     }
 
     /// The version apt would install: whatever the caller has already
