@@ -31,7 +31,7 @@ use crate::{
     root::root,
 };
 
-use super::utils::lock_oma;
+use super::utils::{lock_oma, prepare_apt};
 
 use crate::args::CliExecuter;
 use crate::pb::ProgressBar;
@@ -216,6 +216,7 @@ impl CliExecuter for Topics {
                 .build();
 
             let mut apt = OmaApt::new(vec![], oma_apt_args, false)?;
+            prepare_apt(&mut apt, !no_fix_dpkg_status)?;
 
             let mut pkgs = vec![];
             let mut remove_pkgs = vec![];
@@ -322,7 +323,6 @@ impl CliExecuter for Topics {
             let code = CommitChanges::builder()
                 .apt(apt)
                 .no_fixbroken(!no_fixbroken)
-                .fix_dpkg_status(!no_fix_dpkg_status)
                 .yes(yes)
                 .remove_config(remove_config)
                 .autoremove(autoremove)

@@ -47,8 +47,6 @@ pub(crate) struct CommitChanges<'a> {
     is_undo: bool,
     #[builder(default = true)]
     no_fixbroken: bool,
-    #[builder(default = true)]
-    fix_dpkg_status: bool,
     #[builder(default)]
     yes: bool,
     #[builder(default)]
@@ -76,7 +74,6 @@ impl CommitChanges<'_> {
             is_fixbroken,
             is_undo,
             no_fixbroken,
-            fix_dpkg_status,
             yes,
             remove_config,
             autoremove,
@@ -93,7 +90,6 @@ impl CommitChanges<'_> {
             &mut apt,
             no_fixbroken,
             config.no_progress(),
-            fix_dpkg_status,
             remove_config,
             autoremove,
             is_upgrade,
@@ -329,7 +325,6 @@ fn fix_broken(
     apt: &mut OmaApt,
     no_fixbroken: bool,
     no_progress: bool,
-    fix_dpkg_status: bool,
     remove_config: bool,
     autoremove: bool,
     is_upgrade: bool,
@@ -345,12 +340,6 @@ fn fix_broken(
 
         if !(no_fixbroken || (solver == "3.0" && is_upgrade)) {
             apt.fix_resolver_broken();
-        }
-
-        if fix_dpkg_status && apt.dpkg_state_needs_repair() {
-            pb.finish_and_clear();
-            info!("{}", fl!("fixing-status"));
-            apt.repair_dpkg_state()?;
         }
 
         if solver == "3.0" && is_upgrade {

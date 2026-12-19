@@ -28,6 +28,7 @@ use crate::exit_handle::ExitHandle;
 use crate::root::is_root;
 use crate::subcommand::size_analyzer::pkg::PkgWrapper;
 use crate::subcommand::size_analyzer::tui::PkgSizeAnalyzer;
+use crate::subcommand::utils::prepare_apt;
 use crate::table::table_no_color;
 use crate::{CliExecuter, error::OutputError};
 use crate::{NO_COLOR, fl};
@@ -96,6 +97,11 @@ impl CliExecuter for SizeAnalyzer {
                 .build(),
             false,
         )?;
+
+        // The package size overview is also available to non-root users, but
+        // repairing dpkg needs root (except on Termux, where the prefix is
+        // user-owned). Keep the cache preparation either way.
+        prepare_apt(&mut apt, !no_fix_dpkg_status && (is_root() || is_termux()))?;
 
         let mut exit_code = ExitHandle::default();
 
@@ -169,7 +175,6 @@ impl CliExecuter for SizeAnalyzer {
                 .yes(false)
                 .remove_config(remove_config)
                 .autoremove(!no_autoremove)
-                .fix_dpkg_status(!no_fix_dpkg_status)
                 .config(&config)
                 .no_clean(no_clean)
                 .build()

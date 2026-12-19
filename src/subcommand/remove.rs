@@ -18,7 +18,7 @@ use crate::menu::dialoguer_result;
 use crate::pb::ProgressBar;
 use crate::{error::OutputError, root::root};
 
-use super::utils::{handle_no_result, lock_oma};
+use super::utils::{handle_no_result, lock_oma, prepare_apt};
 use crate::args::CliExecuter;
 
 #[derive(Debug, Args)]
@@ -33,9 +33,9 @@ pub struct Remove {
     /// Resolve broken dependencies in the system
     #[arg(short, long, help = fl!("clap-fix-broken-help"))]
     fix_broken: bool,
-    /// Fix dpkg broken status
-    #[arg(long, help = fl!("clap-fix-dpkg-status-help"))]
-    fix_dpkg_status: bool,
+    /// Do not fix dpkg broken status
+    #[arg(short, long, help = fl!("clap-no-fix-dpkg-status-help"))]
+    no_fix_dpkg_status: bool,
     /// Install package(s) without fsync(2)
     #[arg(
         long,
@@ -69,9 +69,9 @@ pub struct Purge {
     /// Resolve broken dependencies in the system
     #[arg(short, long, help = fl!("clap-fix-broken-help"))]
     fix_broken: bool,
-    /// Fix dpkg broken status
-    #[arg(long, help = fl!("clap-fix-dpkg-status-help"))]
-    fix_dpkg_status: bool,
+    /// Do not fix dpkg broken status
+    #[arg(short, long, help = fl!("clap-no-fix-dpkg-status-help"))]
+    no_fix_dpkg_status: bool,
     /// Install package(s) without fsync(2)
     #[arg(
         long,
@@ -102,7 +102,7 @@ impl From<Purge> for Remove {
             force_yes,
             force_confnew,
             no_autoremove,
-            fix_dpkg_status,
+            no_fix_dpkg_status,
             no_clean,
         } = value;
 
@@ -114,7 +114,7 @@ impl From<Purge> for Remove {
             force_yes,
             force_confnew,
             no_autoremove,
-            fix_dpkg_status,
+            no_fix_dpkg_status,
             remove_config: true,
             no_clean,
         }
@@ -139,7 +139,7 @@ impl CliExecuter for Remove {
             force_confnew,
             no_autoremove,
             remove_config,
-            fix_dpkg_status,
+            no_fix_dpkg_status,
             no_clean,
         } = self;
 
@@ -167,6 +167,7 @@ impl CliExecuter for Remove {
             .build();
 
         let mut apt = OmaApt::new(vec![], oma_apt_args, config.dry_run)?;
+        prepare_apt(&mut apt, !no_fix_dpkg_status)?;
         let matcher = PackagesMatcher::builder()
             .cache(&apt.cache)
             .filter_candidate(false)
@@ -210,7 +211,6 @@ impl CliExecuter for Remove {
             .yes(yes)
             .remove_config(remove_config)
             .autoremove(!no_autoremove)
-            .fix_dpkg_status(fix_dpkg_status)
             .config(&config)
             .no_clean(no_clean)
             .build()
