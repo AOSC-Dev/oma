@@ -558,13 +558,13 @@ impl AptState {
 
     pub(crate) fn preferred_arch<'a>(&'a self, name: &str) -> Option<&'a Arch> {
         if let Some(arch) = self.arch_of(name, self.native.as_str())
-            && has_indexed_version(self.versions_of(name, arch))
+            && has_non_local_version(self.versions_of(name, arch))
         {
             return Some(arch);
         }
         for configured in &self.architectures {
             if let Some(arch) = self.arch_of(name, configured.as_str())
-                && has_indexed_version(self.versions_of(name, arch))
+                && has_non_local_version(self.versions_of(name, arch))
             {
                 return Some(arch);
             }
@@ -572,23 +572,23 @@ impl AptState {
         self.groups
             .get(name)?
             .keys()
-            .find(|arch| has_indexed_version(self.versions_of(name, arch)))
+            .find(|arch| has_non_local_version(self.versions_of(name, arch)))
     }
 
     fn select_arch<'a>(&'a self, name: &str, qualifier: Option<&str>) -> Option<&'a Arch> {
         match qualifier {
             Some(Arch::ALL) | Some(Arch::NATIVE) => self
                 .arch_of(name, self.native.as_str())
-                .filter(|arch| has_indexed_version(self.versions_of(name, arch))),
+                .filter(|arch| has_non_local_version(self.versions_of(name, arch))),
             Some(Arch::ANY) => self
                 .groups
                 .get(name)?
                 .keys()
-                .find(|arch| has_indexed_version(self.versions_of(name, arch))),
+                .find(|arch| has_non_local_version(self.versions_of(name, arch))),
             None => self.preferred_arch(name),
             Some(arch) => self
                 .arch_of(name, arch)
-                .filter(|arch| has_indexed_version(self.versions_of(name, arch))),
+                .filter(|arch| has_non_local_version(self.versions_of(name, arch))),
         }
     }
 
@@ -744,7 +744,10 @@ fn add_index(data: &mut AptStateData, native: &Arch, entries: Vec<Control>, sour
     }
 }
 
-fn has_indexed_version(versions: &[Version]) -> bool {
+/// Whether the package has a version that is not a file-only local `.deb`.
+/// This includes versions from the dpkg status file, matching apt's
+/// `FindPreferredPkg` (which only requires a version list).
+fn has_non_local_version(versions: &[Version]) -> bool {
     versions.iter().any(|version| !version.is_local_only())
 }
 

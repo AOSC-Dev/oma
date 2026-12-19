@@ -44,6 +44,13 @@ impl Version {
         !self.sources.is_empty() && self.sources.iter().all(Source::is_local_deb)
     }
 
+    /// Whether this version is available from a configured repository index.
+    /// The dpkg status file and local `.deb` records do not make a version
+    /// installable.
+    pub fn has_repository_source(&self) -> bool {
+        self.sources.iter().any(Source::is_repository)
+    }
+
     /// The architecture apt would display for this version (`all` or the
     /// package architecture).
     pub fn arch(&self) -> &Arch {
@@ -101,6 +108,18 @@ impl<'a> Group<'a> {
     pub fn installed_version(&self) -> Option<&'a str> {
         self.installed_package()
             .and_then(|package| package.installed_version())
+    }
+
+    /// Whether any package in this group has a version from a configured
+    /// repository. A group that only exists in the dpkg status file or in a
+    /// local `.deb` is not installable.
+    pub fn has_repository_version(&self) -> bool {
+        self.packages().any(|package| {
+            package
+                .versions()
+                .iter()
+                .any(Version::has_repository_source)
+        })
     }
 
     /// Apt's preferred package: the native build, else the first configured

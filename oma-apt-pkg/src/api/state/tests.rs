@@ -229,6 +229,9 @@ Package: removed-tool\nVersion: 1\nArchitecture: amd64\nStatus: deinstall ok con
         "the installed package is selected, not the preferred native one"
     );
 
+    assert!(state.group("foo").unwrap().has_repository_version());
+    assert!(!state.group("vendor-tool").unwrap().has_repository_version());
+
     assert_eq!(
         state.resolve(vec!["removed-tool".into()]).no_match,
         vec!["removed-tool"]

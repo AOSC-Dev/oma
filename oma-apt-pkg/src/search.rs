@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::apt_sources::SourceLookup;
 use crate::internal::cache::CacheFile;
-use crate::{AptConfig, AptState, Arch, Source};
+use crate::{AptConfig, AptState, Arch};
 
 #[cfg(feature = "search-indicium")]
 pub use indicium::simple::SearchType;
@@ -278,7 +278,9 @@ impl IndiciumSearch {
             let installed = package.installed_version();
             let status = search_status(installed, candidate.version());
             let candidate_version = candidate.version().unwrap_or_default();
-            let has_dbg = has_repository_dbg(state, name);
+            let has_dbg = state
+                .group(&format!("{name}-dbg"))
+                .is_some_and(|group| group.has_repository_version());
             seen.insert(name);
 
             // Candidate- and state-derived fields (description, Provides,
@@ -335,26 +337,14 @@ fn build_search_entries(state: &AptState) -> Vec<SearchEntry> {
             continue;
         };
         let package = group.installed_package().unwrap_or(preferred);
-        let has_dbg = has_repository_dbg(state, name);
+        let has_dbg = state
+            .group(&format!("{name}-dbg"))
+            .is_some_and(|group| group.has_repository_version());
         if let Some(entry) = search_entry(name, &package, has_dbg) {
             entries.push(entry);
         }
     }
     entries
-}
-
-/// Whether `name-dbg` has a version from a configured repository. A debug
-/// package that is only in the dpkg status file is installed but no longer
-/// installable, so it must not advertise debug symbols.
-fn has_repository_dbg(state: &AptState, name: &str) -> bool {
-    state.group(&format!("{name}-dbg")).is_some_and(|group| {
-        group.packages().any(|package| {
-            package
-                .versions()
-                .iter()
-                .any(|version| version.sources.iter().any(Source::is_repository))
-        })
-    })
 }
 
 fn search_status(installed: Option<&str>, candidate: Option<&str>) -> PackageStatus {
