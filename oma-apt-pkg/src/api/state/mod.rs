@@ -45,6 +45,8 @@ pub struct AptState {
     /// itself up without building a [`PackageKey`].
     installed: HashMap<String, HashMap<Arch, String>>,
     status_path: PathBuf,
+    /// Consumed by the search cache once search moves onto AptState.
+    #[allow(dead_code, reason = "used by the search cache")]
     files: Vec<CacheFile>,
     /// The mapped package cache backing every group still to be
     /// deserialized.
@@ -269,6 +271,7 @@ impl AptState {
     }
 
     /// The Packages files this state was built from, for cache validation.
+    #[allow(dead_code, reason = "used by the search cache")]
     pub(crate) fn files(&self) -> &[crate::cache::CacheFile] {
         &self.files
     }
