@@ -77,7 +77,7 @@ impl Ord for PackageStatus {
 }
 
 /// A single entry in the search index.
-#[derive(Clone, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+#[derive(Clone, PartialEq, Eq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct SearchEntry {
     /// The name of the package
     pub name: String,
@@ -268,47 +268,49 @@ impl IndiciumSearch {
             let Some(preferred) = group.preferred() else {
                 continue;
             };
-            // With an installed foreign build, compare that build's candidate
-            // with its own installed version — the preferred architecture's
-            // newer candidate is not an upgrade for it.
+            // With an installed foreign build, compare that build's newest
+            // version with its own installed version — the preferred
+            // architecture's newer version is not an upgrade for it.
             let package = group.installed_package().unwrap_or(preferred);
-            let Some(candidate) = package.highest_version() else {
-                continue;
-            };
-            let installed = package.installed_version();
-            let status = search_status(installed, candidate.version());
-            let candidate_version = candidate.version().unwrap_or_default();
             let has_dbg = state
                 .group(&format!("{name}-dbg"))
                 .is_some_and(|group| group.has_repository_version());
             seen.insert(name);
 
-            // Candidate- and state-derived fields (description, Provides,
-            // base section, debug package, index arch) can change without the
-            // version string changing.
-            let arch_changed = pkg_map
-                .get(name)
-                .is_none_or(|entry| entry.arch != *package.arch());
-            let debug_changed = pkg_map
-                .get(name)
-                .is_none_or(|entry| entry.has_dbg != has_dbg);
-            if arch_changed
-                || debug_changed
-                || pkg_map.get(name).map(|entry| entry.new_version.as_str())
-                    != Some(candidate_version)
-            {
-                if let Some(entry) = search_entry(name, &package, has_dbg) {
-                    if let Some(old) = pkg_map.insert(name.to_string(), entry) {
-                        index.remove(&name.to_string(), &old);
-                    }
-                    if let Some(entry) = pkg_map.get(name) {
-                        index.insert(&name.to_string(), entry);
+            let new_entry = search_entry(name, &package, has_dbg);
+            let old_entry = pkg_map.get(name);
+            match (old_entry, new_entry) {
+                (Some(old), Some(new)) => {
+                    let index_changed = old.name != new.name
+                        || old.description != new.description
+                        || old.provides != new.provides;
+                    if index_changed {
+                        let key = name.to_string();
+                        let old = pkg_map.insert(key.clone(), new).expect("entry exists");
+                        index.remove(&key, &old);
+                        if let Some(entry) = pkg_map.get(&key) {
+                            index.insert(&key, entry);
+                        }
+                    } else if old != &new {
+                        // Only state-derived fields changed; the indexed
+                        // strings are unchanged, so update in place.
+                        *pkg_map.get_mut(name).expect("entry exists") = new;
                     }
                 }
-            } else if let Some(entry) = pkg_map.get_mut(name) {
-                entry.status = status;
-                entry.old_version = installed.map(str::to_string);
-                entry.new_version = candidate_version.to_string();
+                (None, Some(new)) => {
+                    let key = name.to_string();
+                    pkg_map.insert(key.clone(), new);
+                    if let Some(entry) = pkg_map.get(&key) {
+                        index.insert(&key, entry);
+                    }
+                }
+                (Some(_), None) => {
+                    let key = name.to_string();
+                    if let Some(old) = pkg_map.shift_remove(&key) {
+                        index.remove(&key, &old);
+                    }
+                }
+                (None, None) => {}
             }
         }
 
@@ -702,6 +704,27 @@ Package: foo-dbg\nVersion: 1\nArchitecture: amd64\nStatus: install ok installed\
 
         search.refresh_from(&without_dbg);
         assert!(!search.pkg_map["foo"].has_dbg);
+    }
+
+    #[cfg(feature = "search-indicium")]
+    #[test]
+    fn refresh_updates_installed_state() {
+        let (_not_installed_dir, not_installed) = state_with_packages(
+            "Package: foo\nVersion: 1\nArchitecture: amd64\nDescription: foo\n\n",
+            "Package: bar\nVersion: 1\nArchitecture: amd64\nStatus: install ok installed\n\n",
+        );
+        let (_installed_dir, installed) = state_with_packages(
+            "Package: foo\nVersion: 1\nArchitecture: amd64\nDescription: foo\n\n",
+            "Package: foo\nVersion: 1\nArchitecture: amd64\nStatus: install ok installed\n\n",
+        );
+
+        let mut search = IndiciumSearch::new(&not_installed, SearchType::Live, |_| {});
+        assert_eq!(search.pkg_map["foo"].status, PackageStatus::Avail);
+        assert_eq!(search.pkg_map["foo"].old_version, None);
+
+        search.refresh_from(&installed);
+        assert_eq!(search.pkg_map["foo"].status, PackageStatus::Installed);
+        assert_eq!(search.pkg_map["foo"].old_version.as_deref(), Some("1"));
     }
 
     #[test]
