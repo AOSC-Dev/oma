@@ -679,7 +679,10 @@ impl OmaApt {
     /// was interrupted.
     ///
     /// apt refuses to take its lock (and therefore to run anything) until the
-    /// journal is replayed, see `debSystem::Lock()`'s `CheckUpdates()`.
+    /// journal is replayed — see `debSystem::Lock()` and `CheckUpdates()` in
+    /// [apt's debsystem.cc][apt-lock].
+    ///
+    /// [apt-lock]: https://salsa.debian.org/apt-team/apt/-/blob/5d408c6ad2cb04f9a5c3da4d0a9e0a1620982538/apt-pkg/deb/debsystem.cc#L120-L165
     pub fn dpkg_journal_dirty(&self) -> bool {
         dpkg_journal_dirty(Path::new(&self.sysroot()))
     }
@@ -706,8 +709,11 @@ impl OmaApt {
     ///
     /// Completes the dpkg states detected by
     /// [`Self::dpkg_state_needs_repair`] before apt takes its lock (apt refuses
-    /// to lock while `/var/lib/dpkg/updates` is non-empty), then rebuilds the
-    /// cache, since replaying the journal changes the on-disk state.
+    /// to lock while `/var/lib/dpkg/updates` is non-empty, see
+    /// [apt's debsystem.cc][apt-lock]), then rebuilds the cache, since replaying
+    /// the journal changes the on-disk state.
+    ///
+    /// [apt-lock]: https://salsa.debian.org/apt-team/apt/-/blob/5d408c6ad2cb04f9a5c3da4d0a9e0a1620982538/apt-pkg/deb/debsystem.cc#L120-L165
     ///
     /// Finally applies apt's corrections for packages in non-ok dpkg states.
     /// Must be called before marking any package, so that user requests are
