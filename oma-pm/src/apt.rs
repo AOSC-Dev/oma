@@ -83,7 +83,7 @@ pub struct OmaAptArgs<'a> {
 pub struct OmaApt {
     /// Summary of all the apt operations in rust-apt.
     pub cache: Cache,
-    /// Local .deb paths the cache was built from, kept for cache reloads.
+    /// Local .deb paths to be cached, kept for cache reloads.
     local_debs: Vec<String>,
     /// The set of packages to be autoremoved.
     autoremove: HashSet<usize>,
