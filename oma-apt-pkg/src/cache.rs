@@ -16,8 +16,9 @@ use crate::apt_sources::SourceLookup;
 /// starts at a 16-byte offset so it is 8-byte aligned (mapping bases and
 /// freshly allocated buffers are page/8-aligned).
 pub(crate) const CACHE_HEADER_LEN: usize = 16;
-// Bump when the generated index set or the archived cache layout changes.
-pub(crate) const CACHE_VERSION: u32 = 2;
+// Bump when the generated index set or the archived cache layout changes:
+// `3` keeps package groups and architectures in insertion order.
+pub(crate) const CACHE_VERSION: u32 = 3;
 
 /// Whether `bytes` begins with a valid header for `magic` (magic + current
 /// version).

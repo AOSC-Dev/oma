@@ -62,6 +62,33 @@ pub struct PackageEntry {
 }
 
 impl PackageEntry {
+    /// Whether two package records describe the same package content.
+    ///
+    /// Fields that only say where the record was read from (`Filename`,
+    /// `Size`, `SHA256`, `Description-md5`) are ignored, so an index record,
+    /// a status record and a local `.deb` control record for the same version
+    /// can be recognised as the same version.
+    pub(crate) fn same_version_content(&self, other: &Self) -> bool {
+        self.package == other.package
+            && self.version == other.version
+            && self.architecture == other.architecture
+            && self.description == other.description
+            && self.maintainer == other.maintainer
+            && self.installed_size == other.installed_size
+            && self.depends == other.depends
+            && self.pre_depends == other.pre_depends
+            && self.recommends == other.recommends
+            && self.suggests == other.suggests
+            && self.breaks == other.breaks
+            && self.conflicts == other.conflicts
+            && self.replaces == other.replaces
+            && self.provides == other.provides
+            && self.section == other.section
+            && self.priority == other.priority
+            && self.homepage == other.homepage
+            && self.multi_arch == other.multi_arch
+    }
+
     /// Whether this package is currently installed on the system.
     pub fn is_installed(&self, dpkg: &DpkgState) -> bool {
         dpkg.is_installed(&self.package)
@@ -168,12 +195,17 @@ impl IndexSource {
     /// Whether this source is the dpkg status file (see
     /// [`Self::dpkg_status`]).
     pub fn is_dpkg_status(&self) -> bool {
-        self.suite.is_empty()
+        matches!(self.kind, SourceKind::DpkgStatus)
     }
 
     /// Whether this source is a local `.deb` rather than an index.
     pub fn is_local_deb(&self) -> bool {
         matches!(self.kind, SourceKind::LocalDeb)
+    }
+
+    /// Whether this source is a configured repository index.
+    pub fn is_repository(&self) -> bool {
+        matches!(self.kind, SourceKind::Repository)
     }
 }
 

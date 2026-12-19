@@ -1,21 +1,23 @@
 //! The rkyv cache for the Packages half of [`AptState`](super::AptState).
 
-use std::collections::HashMap;
 use std::path::Path;
+
+use indexmap::IndexMap;
 
 use super::super::arch::Arch;
 use super::super::model::Version;
 use crate::cache::{CACHE_HEADER_LEN, CacheFile};
 
-/// Magic for the package-database cache (`Dir::Cache::oma-aptdb`).
+/// Magic for the package-database cache (`Dir::Cache::oma-aptstate`).
 const STATE_CACHE_MAGIC: &[u8; 8] = b"OMAST\x00\x00\x00";
 
 /// On-disk form of an [`AptState`]: the Packages data only. dpkg status is
 /// live and merged after loading, like apt's status cache refresh.
 #[derive(Debug, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub(super) struct AptStateData {
-    pub(super) groups: HashMap<String, HashMap<Arch, Vec<Version>>>,
-    pub(super) package_order: HashMap<String, Vec<Arch>>,
+    /// Package groups and architectures in insertion order, matching apt's
+    /// deterministic package order within a group.
+    pub(super) groups: IndexMap<String, IndexMap<Arch, Vec<Version>>>,
     /// Native architecture the groups were built for; `all` versions are
     /// attached to it and must not be reused under a different one.
     pub(super) native_arch: Arch,
@@ -28,8 +30,8 @@ pub(super) struct AptStateData {
 ///
 /// Mapping instead of reading copies nothing: the package groups stay in the
 /// page cache and are deserialized one package at a time, when a query asks
-/// for them — the same trust model as apt's `pkgcache.bin` and as the former
-/// `ArchivedAptDb`. [`Self::open`] validates the whole archive once, so
+/// for them — the same trust model as apt's `pkgcache.bin`. [`Self::open`]
+/// validates the whole archive once, so
 /// afterwards [`Self::archived`] may hand out unchecked references.
 pub(super) struct StateCache {
     mmap: memmap2::Mmap,

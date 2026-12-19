@@ -7,23 +7,22 @@
 //! `Architecture: all` is a version property, not a package architecture:
 //! APT maps it to the native package (`pkgCacheGenerator::NewPackage`).
 //!
-//! [`AptState`] is the single entry point for both sources. Parsers for
-//! `Packages` files and the dpkg status file stay private to the crate; callers
-//! query packages and versions here.
+//! [`AptState`] is the package catalog for both sources. Parsers for
+//! `Packages` files and the dpkg status file stay private to the crate, and
+//! the CLI/TUI query language is resolved by
+//! [`PackageResolver`](super::query::PackageResolver) on top of this catalog.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use glob_match::glob_match;
+use indexmap::IndexMap;
 use oma_logger::debug;
 
 use deb822_fast::FromDeb822Paragraph;
 
 use super::arch::{Arch, PackageKey};
 use super::model::{Group, Package, Version};
-use super::query::{Query, QueryResolution, ResolvedPackage, matches_version};
 mod cache;
 use super::{Control, Source};
 use crate::apt_sources::SourceLookup;
@@ -39,18 +38,13 @@ pub struct AptState {
     architectures: Vec<Arch>,
     /// name → per-arch versions (apt's Group → Package → Version). Versions
     /// read from the mapped cache are deserialized on first access. A group
-    /// has a handful of architectures at most, so they live in a list: one
-    /// small allocation per package instead of a hash table.
-    groups: HashMap<String, Vec<(Arch, Versions)>>,
-    /// Package insertion order per group, which apt's `:any` follows.
-    package_order: HashMap<String, Vec<Arch>>,
+    /// has a handful of architectures at most; the ordered maps keep apt's
+    /// package and group insertion order reproducible.
+    groups: IndexMap<String, IndexMap<Arch, Versions>>,
     /// name → arch → installed version. Nested so a package view can look
     /// itself up without building a [`PackageKey`].
     installed: HashMap<String, HashMap<Arch, String>>,
     status_path: PathBuf,
-    /// The lists files this state was built from; the search cache checks
-    /// them before reusing its index.
-    #[allow(dead_code, reason = "read once search moves onto AptState")]
     files: Vec<CacheFile>,
     /// The mapped package cache backing every group still to be
     /// deserialized.
@@ -93,10 +87,10 @@ impl Versions {
                             push_or_merge(&mut versions, (**version).clone())
                         }
                         Pending::Source { version, source } => {
-                            if let Some(existing) = versions
-                                .iter_mut()
-                                .find(|existing| existing.version() == Some(version.as_str()))
-                                && !existing.sources.contains(source)
+                            if let Some(existing) = versions.iter_mut().find(|existing| {
+                                existing.version() == Some(version.as_str())
+                                    && !existing.is_local_only()
+                            }) && !existing.sources.contains(source)
                             {
                                 existing.sources.push(source.clone());
                             }
@@ -131,7 +125,10 @@ impl AptState {
 
         let architectures: Vec<Arch> = cfg.architectures().into_iter().map(Arch::new).collect();
         let lists_dir = cfg.get_dir("Dir::State::lists", "var/lib/apt/lists");
-        let cache_path = cfg.get_file("Dir::Cache::oma-aptdb", "var/cache/apt/oma-aptdb.bincode");
+        let cache_path = cfg.get_file(
+            "Dir::Cache::oma-aptstate",
+            "var/cache/apt/oma-aptstate.bincode",
+        );
         let status_path = PathBuf::from(cfg.get_file("Dir::State::status", "var/lib/dpkg/status"));
         let lookup = SourceLookup::build(cfg);
         let archs = cfg.architectures();
@@ -163,8 +160,7 @@ impl AptState {
             crate::apt_lists::parse_apt_lists_dir_with_sources(&lists_dir, &lookup, cfg, &archs)?;
 
         let mut data = AptStateData {
-            groups: HashMap::new(),
-            package_order: HashMap::new(),
+            groups: IndexMap::new(),
             native_arch: native.clone(),
             architectures: architectures.clone(),
             files: crate::cache::collect(&lists_dir, &lookup, cfg, &archs),
@@ -188,10 +184,11 @@ impl AptState {
         status_path: PathBuf,
         files: Vec<CacheFile>,
     ) -> Self {
-        let (groups, package_order) = {
+        let groups = {
             let data = archive.archived();
 
-            let mut groups = HashMap::with_capacity(data.groups.len());
+            let mut groups: IndexMap<String, IndexMap<Arch, Versions>> =
+                IndexMap::with_capacity(data.groups.len());
             for (name, packages) in data.groups.iter() {
                 let arches = packages
                     .iter()
@@ -204,29 +201,17 @@ impl AptState {
                             },
                         )
                     })
-                    .collect();
+                    .collect::<IndexMap<_, _>>();
                 groups.insert(from_archived::<String>(name), arches);
             }
 
-            let package_order = data
-                .package_order
-                .iter()
-                .map(|(name, order)| {
-                    (
-                        from_archived::<String>(name),
-                        order.iter().map(from_archived::<Arch>).collect(),
-                    )
-                })
-                .collect();
-
-            (groups, package_order)
+            groups
         };
 
         Self {
             native,
             architectures,
             groups,
-            package_order,
             installed: HashMap::new(),
             status_path,
             files,
@@ -239,7 +224,6 @@ impl AptState {
     fn from_data(data: AptStateData, status_path: PathBuf) -> Self {
         let AptStateData {
             groups,
-            package_order,
             native_arch,
             architectures,
             files,
@@ -253,16 +237,15 @@ impl AptState {
                     packages
                         .into_iter()
                         .map(|(arch, versions)| (arch, Versions::Owned(versions)))
-                        .collect::<Vec<_>>(),
+                        .collect::<IndexMap<_, _>>(),
                 )
             })
-            .collect();
+            .collect::<IndexMap<_, _>>();
 
         Self {
             native: native_arch,
             architectures,
             groups,
-            package_order,
             installed: HashMap::new(),
             status_path,
             files,
@@ -286,7 +269,6 @@ impl AptState {
     }
 
     /// The Packages files this state was built from, for cache validation.
-    #[allow(dead_code, reason = "read once search moves onto AptState")]
     pub(crate) fn files(&self) -> &[crate::cache::CacheFile] {
         &self.files
     }
@@ -300,13 +282,11 @@ impl AptState {
     /// The package built for `arch`, if any.
     pub fn package<'a>(&'a self, name: &str, arch: &Arch) -> Option<Package<'a>> {
         let (name, packages) = self.groups.get_key_value(name)?;
-        let (arch, _) = packages
-            .iter()
-            .find(|(candidate, _)| candidate.as_str() == arch.as_str())?;
+        let (arch, _) = packages.get_key_value(arch.as_str())?;
         Some(Package::new(self, name, arch))
     }
 
-    /// All package groups, in no particular order.
+    /// All package groups, in insertion order.
     pub fn groups<'a>(&'a self) -> impl Iterator<Item = Group<'a>> + 'a {
         self.groups.keys().map(|name| Group::new(self, name))
     }
@@ -367,188 +347,31 @@ impl AptState {
         Ok(key)
     }
 
-    /// Resolve package queries the way apt resolves a package name.
-    ///
-    /// A local `.deb` path must first be added with [`Self::insert_deb`]; it
-    /// is then resolved from the version that insertion recorded. Non-path
-    /// queries deliberately ignore locally inserted versions, so mixing a
-    /// `.deb` path with a package name does not expose the local record as a
-    /// repository version. Versions are borrowed from the state unless a
-    /// `=version` or `/branch` filter (or local records) requires a filtered
-    /// copy.
-    pub fn resolve<'a>(&'a self, queries: Vec<String>) -> QueryResolution<'a> {
-        let mut resolved = Vec::new();
-        let mut no_match = Vec::new();
-
-        for query in queries {
-            if query.ends_with(".deb") && Path::new(&query).is_file() {
-                if !self.resolve_deb(&query, &mut resolved) {
-                    no_match.push(query);
-                }
-                continue;
-            }
-
-            let parsed = Query::parse(&query);
-            let glob =
-                parsed.name.contains('*') || parsed.name.contains('?') || parsed.name.contains('[');
-
-            let matched = if glob {
-                let mut matched = false;
-                for name in self
-                    .groups
-                    .keys()
-                    .filter(|name| glob_match(parsed.name, name))
-                {
-                    matched |= self.resolve_name(name, parsed, &mut resolved);
-                }
-                matched
-            } else {
-                self.groups
-                    .get_key_value(parsed.name)
-                    .is_some_and(|(name, _)| self.resolve_name(name, parsed, &mut resolved))
-            };
-
-            if !matched {
-                no_match.push(query);
-            }
-        }
-
-        QueryResolution { resolved, no_match }
-    }
-
-    /// Resolve one package name for `parsed`, appending the selected version
-    /// group. Returns whether anything matched.
-    fn resolve_name<'a>(
-        &'a self,
-        name: &str,
-        parsed: Query<'_>,
-        resolved: &mut Vec<ResolvedPackage<'a>>,
-    ) -> bool {
-        let Some(arch) = self.select_arch(name, parsed.arch) else {
-            return false;
-        };
-        let versions = self.versions_of(name, arch);
-        // `:all` names the `Architecture: all` variant: it resolves to the
-        // native package (APT attaches `all` versions there), but must not
-        // also return that package's native builds.
-        let all_only = parsed.arch == Some(Arch::ALL);
-        // Locally inserted `.deb` records describe a file, not an apt
-        // archive: a normal package query must not see them even when both
-        // are present in one invocation.
-        let has_local = versions.iter().any(Version::is_local_deb);
-        let selected: Cow<'a, [Version]> =
-            if !has_local && !all_only && parsed.version.is_none() && parsed.branch.is_none() {
-                Cow::Borrowed(versions)
-            } else {
-                Cow::Owned(
-                    versions
-                        .iter()
-                        .filter(|version| !version.is_local_deb())
-                        .filter(|version| !all_only || version.is_all())
-                        .filter(|version| matches_version(version, parsed.version, parsed.branch))
-                        .filter_map(|version| {
-                            // A branch query reports only the sources of that
-                            // branch; a version may also be in other suites.
-                            let Some(branch) = parsed.branch else {
-                                return Some(version.clone());
-                            };
-                            let mut version = version.clone();
-                            version.sources.retain(|source| source.suite == branch);
-                            (!version.sources.is_empty()).then_some(version)
-                        })
-                        .collect(),
-                )
-            };
-        if selected.is_empty() {
-            return false;
-        }
-
-        resolved.push(ResolvedPackage {
-            key: PackageKey::new(name, (*arch).clone()),
-            versions: selected,
-            arch: parsed.arch.map(Arch::new),
-        });
-        true
-    }
-
-    /// Resolve a local `.deb` that the caller already inserted into the state.
-    fn resolve_deb<'a>(&'a self, path: &str, resolved: &mut Vec<ResolvedPackage<'a>>) -> bool {
-        let Ok(control) = crate::deb::parse_deb(path) else {
-            return false;
-        };
-        let version_arch = Arch::new(
-            control
-                .architecture
-                .clone()
-                .unwrap_or_else(|| self.native.to_string()),
-        );
-        let package_arch = if version_arch.is_all() {
-            self.native.clone()
-        } else {
-            version_arch.clone()
-        };
-        let key = PackageKey::new(control.package.clone(), package_arch.clone());
-        let source = crate::deb::source_for(path);
-        let versions = self.versions_of(&control.package, &package_arch);
-        if versions.is_empty() {
-            return false;
-        }
-        let Some(index) = versions.iter().position(|version| {
-            version.version() == control.version.as_deref()
-                && version.arch == version_arch
-                && version.sources.iter().any(|candidate| {
-                    candidate.is_local_deb() && candidate.base_url == source.base_url
-                })
-        }) else {
-            return false;
-        };
-
-        resolved.push(ResolvedPackage {
-            key,
-            versions: Cow::Borrowed(&versions[index..index + 1]),
-            arch: None,
-        });
-        true
-    }
-
-    /// Package architectures in insertion order (apt's group package order).
-    /// Status-only packages are appended during the status merge.
-    pub(crate) fn package_order(&self, name: &str) -> &[Arch] {
-        self.package_order
-            .get(name)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-    }
-
     /// The versions of `name:arch`, deserializing a mapped package on first
     /// access.
     pub(crate) fn versions_of<'a>(&'a self, name: &str, arch: &Arch) -> &'a [Version] {
         let Some(packages) = self.groups.get(name) else {
             return &[];
         };
-        let Some((_, versions)) = packages
-            .iter()
-            .find(|(candidate, _)| candidate.as_str() == arch.as_str())
-        else {
+        let Some((_, versions)) = packages.get_key_value(arch.as_str()) else {
             return &[];
         };
         versions.get(|| self.deserialize(name, arch))
     }
 
-    /// The architectures `name` has, in no particular order.
+    /// The architectures `name` has, in insertion order.
     pub(crate) fn archs_of<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a Arch> + 'a {
         self.groups
             .get(name)
             .into_iter()
-            .flat_map(|packages| packages.iter().map(|(arch, _)| arch))
+            .flat_map(|packages| packages.keys())
     }
 
     /// The `name:arch` package architecture, if the group has one.
     pub(crate) fn arch_of<'a>(&'a self, name: &str, arch: &str) -> Option<&'a Arch> {
         self.groups
             .get(name)?
-            .iter()
-            .find(|(candidate, _)| candidate.as_str() == arch)
+            .get_key_value(arch)
             .map(|(arch, _)| arch)
     }
 
@@ -576,56 +399,29 @@ impl AptState {
 
     pub(crate) fn preferred_arch<'a>(&'a self, name: &str) -> Option<&'a Arch> {
         if let Some(arch) = self.arch_of(name, self.native.as_str())
-            && has_indexed_version(self.versions_of(name, arch))
+            && has_non_local_version(self.versions_of(name, arch))
         {
             return Some(arch);
         }
         for configured in &self.architectures {
             if let Some(arch) = self.arch_of(name, configured.as_str())
-                && has_indexed_version(self.versions_of(name, arch))
+                && has_non_local_version(self.versions_of(name, arch))
             {
                 return Some(arch);
             }
         }
         self.groups
             .get(name)?
-            .iter()
-            .map(|(arch, _)| arch)
-            .find(|arch| has_indexed_version(self.versions_of(name, arch)))
-    }
-
-    fn select_arch<'a>(&'a self, name: &str, qualifier: Option<&str>) -> Option<&'a Arch> {
-        match qualifier {
-            Some(Arch::ALL) | Some(Arch::NATIVE) => self
-                .arch_of(name, self.native.as_str())
-                .filter(|arch| has_indexed_version(self.versions_of(name, arch))),
-            Some(Arch::ANY) => self.package_order.get(name).and_then(|order| {
-                order
-                    .iter()
-                    .find(|arch| has_indexed_version(self.versions_of(name, arch)))
-            }),
-            None => self.preferred_arch(name),
-            Some(arch) => self
-                .arch_of(name, arch)
-                .filter(|arch| has_indexed_version(self.versions_of(name, arch))),
-        }
+            .keys()
+            .find(|arch| has_non_local_version(self.versions_of(name, arch)))
     }
 
     fn insert_version(&mut self, name: &str, arch: Arch, version: Version) {
-        let key = name.to_string();
-        let packages = self.groups.entry(key.clone()).or_default();
-
-        if let Some((_, versions)) = packages
-            .iter_mut()
-            .find(|(candidate, _)| candidate.as_str() == arch.as_str())
-        {
+        let packages = self.groups.entry(name.to_string()).or_default();
+        if let Some(versions) = packages.get_mut(&arch) {
             versions.push(version);
         } else {
-            self.package_order
-                .entry(key)
-                .or_default()
-                .push(arch.clone());
-            packages.push((arch, Versions::Owned(vec![version])));
+            packages.insert(arch, Versions::Owned(vec![version]));
         }
     }
 
@@ -645,10 +441,7 @@ impl AptState {
         let Some(packages) = self.groups.get_mut(name) else {
             return false;
         };
-        let Some((_, slot)) = packages
-            .iter_mut()
-            .find(|(candidate, _)| candidate.as_str() == arch.as_str())
-        else {
+        let Some(slot) = packages.get_mut(arch) else {
             return false;
         };
 
@@ -764,16 +557,6 @@ fn add_index(data: &mut AptStateData, native: &Arch, entries: Vec<Control>, sour
             arch: version_arch,
         };
 
-        if !data
-            .groups
-            .get(&name)
-            .is_some_and(|packages| packages.contains_key(&package_arch))
-        {
-            data.package_order
-                .entry(name.clone())
-                .or_default()
-                .push(package_arch.clone());
-        }
         push_or_merge(
             data.groups
                 .entry(name)
@@ -785,29 +568,18 @@ fn add_index(data: &mut AptStateData, native: &Arch, entries: Vec<Control>, sour
     }
 }
 
-fn has_indexed_version(versions: &[Version]) -> bool {
-    versions.iter().any(|version| !version.is_local_deb())
+/// Whether the package has a version that is not a file-only local `.deb`.
+/// This includes versions from the dpkg status file, matching apt's
+/// `FindPreferredPkg` (which only requires a version list).
+pub(crate) fn has_non_local_version(versions: &[Version]) -> bool {
+    versions.iter().any(|version| !version.is_local_only())
 }
 
 fn push_or_merge(versions: &mut Vec<Version>, version: Version) {
-    let new_is_local = version.sources.iter().any(Source::is_local_deb);
-    if let Some(existing) = versions.iter_mut().find(|existing| {
-        if existing.version() != version.version() || existing.arch != version.arch {
-            return false;
-        }
-        if new_is_local {
-            // Keep distinct local files separate, but coalesce re-inserting
-            // the same file.
-            existing
-                .sources
-                .iter()
-                .any(|source| source.is_local_deb() && version.sources.contains(source))
-        } else {
-            // A local `.deb` keeps its own control record; never merge it
-            // with an indexed version of the same identity.
-            !existing.sources.iter().any(Source::is_local_deb)
-        }
-    }) {
+    if let Some(existing) = versions
+        .iter_mut()
+        .find(|existing| versions_can_merge(existing, &version))
+    {
         for source in version.sources {
             if !existing.sources.contains(&source) {
                 existing.sources.push(source);
@@ -816,6 +588,35 @@ fn push_or_merge(versions: &mut Vec<Version>, version: Version) {
     } else {
         versions.push(version);
     }
+}
+
+/// Whether two version records describe the same package version.
+///
+/// Apt merges records with the same package, version and content into one
+/// version with several files. A dpkg status record always augments an
+/// existing index version; distinct local files stay distinct, but a local
+/// file with the same content as an index record shares its version.
+fn versions_can_merge(existing: &Version, incoming: &Version) -> bool {
+    if existing.version() != incoming.version() || existing.arch != incoming.arch {
+        return false;
+    }
+
+    let incoming_is_status = incoming.sources.iter().all(Source::is_dpkg_status);
+    if incoming_is_status {
+        return !existing.is_local_only();
+    }
+
+    if incoming.has_local_source() && existing.has_local_source() {
+        // Coalesce re-inserting the same local file, but keep different
+        // files distinct even when their control records match.
+        return incoming
+            .sources
+            .iter()
+            .filter(|source| source.is_local_deb())
+            .all(|source| existing.sources.contains(source));
+    }
+
+    existing.control.same_version_content(&incoming.control)
 }
 
 #[cfg(test)]

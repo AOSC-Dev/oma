@@ -7,7 +7,7 @@ pub(crate) mod state;
 
 pub use arch::{Arch, PackageKey};
 pub use model::{Group, Package, Version};
-pub use query::{QueryResolution, ResolvedPackage};
+pub use query::{PackageResolver, QueryResolution, ResolvedPackage};
 pub use state::AptState;
 
 pub use crate::apt_lists::{IndexSource as Source, PackageEntry as Control, SourceKind};

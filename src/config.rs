@@ -278,6 +278,13 @@ impl OmaConfig {
                     .to_string_lossy(),
             );
             cfg.set(
+                "Dir::Cache::oma-aptstate",
+                &cache_dir
+                    .join("oma")
+                    .join("oma-aptstate.bincode")
+                    .to_string_lossy(),
+            );
+            cfg.set(
                 "Dir::Cache::oma-search",
                 &cache_dir
                     .join("oma")

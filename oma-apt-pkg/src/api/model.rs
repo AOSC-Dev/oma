@@ -31,10 +31,24 @@ impl Version {
         self.arch.is_all()
     }
 
-    /// Whether this version came from a local `.deb` rather than an index or
-    /// the dpkg status file.
-    pub fn is_local_deb(&self) -> bool {
+    /// Whether any of this version's sources is a local `.deb`.
+    pub fn has_local_source(&self) -> bool {
         self.sources.iter().any(Source::is_local_deb)
+    }
+
+    /// Whether every source of this version is a local `.deb`.
+    ///
+    /// Such a record describes a file rather than a package available to
+    /// ordinary name queries.
+    pub fn is_local_only(&self) -> bool {
+        !self.sources.is_empty() && self.sources.iter().all(Source::is_local_deb)
+    }
+
+    /// Whether this version is available from a configured repository index.
+    /// The dpkg status file and local `.deb` records do not make a version
+    /// installable.
+    pub fn has_repository_source(&self) -> bool {
+        self.sources.iter().any(Source::is_repository)
     }
 
     /// The architecture apt would display for this version (`all` or the
@@ -83,22 +97,29 @@ impl<'a> Group<'a> {
     }
 
     /// The installed package in this group. Search compares this package's
-    /// candidate with its own installed version, not the preferred
-    /// architecture's candidate. Package order makes the choice deterministic
-    /// when several architectures are installed.
+    /// newest version with its own installed version, not the preferred
+    /// architecture's newest version. Package order makes the choice
+    /// deterministic when several architectures are installed.
     pub fn installed_package(&self) -> Option<Package<'a>> {
-        self.state
-            .package_order(self.name)
-            .iter()
-            .filter_map(|arch| self.package(arch))
-            .find(|package| package.is_installed())
-            .or_else(|| self.packages().find(|package| package.is_installed()))
+        self.packages().find(|package| package.is_installed())
     }
 
     /// The installed version of the installed package in this group, if any.
     pub fn installed_version(&self) -> Option<&'a str> {
         self.installed_package()
             .and_then(|package| package.installed_version())
+    }
+
+    /// Whether any package in this group has a version from a configured
+    /// repository. A group that only exists in the dpkg status file or in a
+    /// local `.deb` is not installable.
+    pub fn has_repository_version(&self) -> bool {
+        self.packages().any(|package| {
+            package
+                .versions()
+                .iter()
+                .any(Version::has_repository_source)
+        })
     }
 
     /// Apt's preferred package: the native build, else the first configured
@@ -143,14 +164,26 @@ impl<'a> Package<'a> {
         self.state.versions_of(self.name, self.arch)
     }
 
-    /// Number of versions.
+    /// Number of distinct versions (records that share an architecture and
+    /// version string, such as an indexed build and a local `.deb` of the
+    /// same identity, count once).
     pub fn version_count(&self) -> usize {
-        self.versions().len()
+        let mut identities: Vec<_> = self
+            .versions()
+            .iter()
+            .map(|version| (version.arch(), version.version()))
+            .collect();
+        identities.sort_unstable();
+        identities.dedup();
+        identities.len()
     }
 
-    /// The version apt would install: whatever the caller has already
-    /// selected, or the highest one for a bare package view.
-    pub fn candidate(&self) -> Option<&'a Version> {
+    /// The highest version of this package by Debian version ordering.
+    ///
+    /// This is what a bare package view displays; it is not apt's
+    /// policy-selected candidate (pinning and priorities are not modelled
+    /// here).
+    pub fn highest_version(&self) -> Option<&'a Version> {
         self.versions()
             .iter()
             .max_by(|a, b| a.parsed_version().cmp(&b.parsed_version()))
