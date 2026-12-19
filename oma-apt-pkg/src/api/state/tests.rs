@@ -335,6 +335,55 @@ fn state_cache_roundtrips() {
 }
 
 #[test]
+fn local_deb_merges_with_mapped_index_version() {
+    let mut data = AptStateData {
+        groups: IndexMap::new(),
+        native_arch: Arch::new("amd64"),
+        architectures: vec![Arch::new("amd64")],
+        files: Vec::new(),
+    };
+    add_index(
+        &mut data,
+        &Arch::new("amd64"),
+        vec![control("foo", "1", "amd64", "test")],
+        vec![source("amd64", "stable")],
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let state_path = dir.path().join("oma-aptstate.bincode");
+    save_state_cache(state_path.to_str().unwrap(), &data).unwrap();
+    let archive = StateCache::open(state_path.to_str().unwrap()).unwrap();
+    let mut state = AptState::from_cache(
+        archive,
+        Arch::new("amd64"),
+        vec![Arch::new("amd64")],
+        PathBuf::new(),
+        Vec::new(),
+    );
+
+    let deb_path = dir.path().join("foo_1_amd64.deb");
+    std::fs::write(
+        &deb_path,
+        crate::deb::test_util::build_deb(
+            "Package: foo\nVersion: 1\nArchitecture: amd64\nDescription: test\n",
+        ),
+    )
+    .unwrap();
+    state.insert_deb(&deb_path).unwrap();
+
+    let package = state.package("foo", &Arch::new("amd64")).unwrap();
+    assert_eq!(package.versions().len(), 1);
+    let sources = &package.versions()[0].sources;
+    assert!(sources.iter().any(Source::is_repository));
+    assert!(sources.iter().any(Source::is_local_deb));
+
+    let resolution =
+        PackageResolver::new(&state).resolve(vec![deb_path.to_string_lossy().into_owned()]);
+    assert_eq!(resolution.resolved.len(), 1);
+    assert!(resolution.resolved[0].local);
+}
+
+#[test]
 fn missing_status_file_is_an_error() {
     let mut state = state("amd64", &["amd64"]);
     state.status_path = std::path::PathBuf::from("/nonexistent/oma-status");
