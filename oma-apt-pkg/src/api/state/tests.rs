@@ -347,6 +347,18 @@ fn local_deb_keeps_its_control_when_the_repo_has_the_same_version() {
     .unwrap();
     state.insert_deb(&path).unwrap();
 
+    let package = state.package("foo", &Arch::new("amd64")).unwrap();
+    assert_eq!(
+        package.versions().len(),
+        2,
+        "the local record stays separate from the indexed one"
+    );
+    assert_eq!(
+        package.version_count(),
+        1,
+        "both records represent the same version identity"
+    );
+
     let resolution = state.resolve(vec![path.to_string_lossy().into_owned()]);
     let versions = &resolution.resolved[0].versions;
     assert_eq!(versions.len(), 1);
