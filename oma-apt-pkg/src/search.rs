@@ -657,7 +657,7 @@ mod tests {
         cfg.set("APT::Architecture", "amd64");
         cfg.set("Dir::State::lists", &lists.to_string_lossy());
         cfg.set(
-            "Dir::Cache::oma-aptdb",
+            "Dir::Cache::oma-aptstate",
             &root.join("cache/state.bincode").to_string_lossy(),
         );
         cfg.set("Dir::State::status", &root.join("status").to_string_lossy());

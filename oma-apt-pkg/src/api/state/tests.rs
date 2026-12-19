@@ -288,7 +288,7 @@ fn state_cache_roundtrips() {
     );
 
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("oma-aptdb.bincode");
+    let path = dir.path().join("oma-aptstate.bincode");
     save_state_cache(path.to_str().unwrap(), &data).unwrap();
 
     let archive = StateCache::open(path.to_str().unwrap()).unwrap();

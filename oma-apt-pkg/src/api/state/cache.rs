@@ -8,7 +8,7 @@ use super::super::arch::Arch;
 use super::super::model::Version;
 use crate::internal::cache::{CACHE_HEADER_LEN, CacheFile};
 
-/// Magic for the package-database cache (`Dir::Cache::oma-aptdb`).
+/// Magic for the package-database cache (`Dir::Cache::oma-aptstate`).
 const STATE_CACHE_MAGIC: &[u8; 8] = b"OMAST\x00\x00\x00";
 
 /// On-disk form of an [`AptState`]: the Packages data only. dpkg status is

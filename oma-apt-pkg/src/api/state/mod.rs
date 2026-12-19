@@ -127,7 +127,10 @@ impl AptState {
 
         let architectures: Vec<Arch> = cfg.architectures().into_iter().map(Arch::new).collect();
         let lists_dir = cfg.get_dir("Dir::State::lists", "var/lib/apt/lists");
-        let cache_path = cfg.get_file("Dir::Cache::oma-aptdb", "var/cache/apt/oma-aptdb.bincode");
+        let cache_path = cfg.get_file(
+            "Dir::Cache::oma-aptstate",
+            "var/cache/apt/oma-aptstate.bincode",
+        );
         let status_path = PathBuf::from(cfg.get_file("Dir::State::status", "var/lib/dpkg/status"));
         let lookup = SourceLookup::build(cfg);
         let archs = cfg.architectures();
