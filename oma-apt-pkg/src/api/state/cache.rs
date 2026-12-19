@@ -30,8 +30,8 @@ pub(super) struct AptStateData {
 ///
 /// Mapping instead of reading copies nothing: the package groups stay in the
 /// page cache and are deserialized one package at a time, when a query asks
-/// for them — the same trust model as apt's `pkgcache.bin` and as the former
-/// `ArchivedAptDb`. [`Self::open`] validates the whole archive once, so
+/// for them — the same trust model as apt's `pkgcache.bin`. [`Self::open`]
+/// validates the whole archive once, so
 /// afterwards [`Self::archived`] may hand out unchecked references.
 pub(super) struct StateCache {
     mmap: memmap2::Mmap,

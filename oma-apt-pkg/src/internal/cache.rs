@@ -1,4 +1,4 @@
-//! Shared helpers for the binary caches of [`AptDb`](crate::AptDb) and
+//! Shared helpers for the binary caches of [`AptState`](crate::AptState) and
 //! [`IndiciumSearch`](crate::search::IndiciumSearch): a
 //! [`SourceLookup`]-driven staleness check, the rkyv cache-file header, and
 //! zero-copy deserialization.

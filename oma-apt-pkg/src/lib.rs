@@ -1,9 +1,10 @@
 //! `oma-apt-pkg` — an arch-first view of APT's package state.
 //!
-//! [`AptState`] is the only entry point for package data: it loads the
-//! `Packages` indexes and the live dpkg status file, and exposes packages by
-//! name and architecture (APT's `Group` → `Package` → `Version` model).
-//! Parsers and cache formats live under a private `internal` module.
+//! [`AptState`] holds package data: it loads the `Packages` indexes and the
+//! live dpkg status file, and exposes packages by name and architecture
+//! (APT's `Group` → `Package` → `Version` model). [`PackageResolver`] layers
+//! query resolution on top of that catalog. Parsers and cache formats live
+//! under a private `internal` module.
 
 pub mod apt_config;
 

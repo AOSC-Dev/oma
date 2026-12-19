@@ -396,8 +396,8 @@ impl IndiciumSearch {
     ///
     /// * If `search_cache_path` is valid the index is loaded from cache
     ///   (fastest path) and the status is refreshed from `dpkg`.
-    /// * Otherwise the index is built from `apt_db` + `dpkg` and persisted
-    ///   to the search cache for next time.
+    /// * Otherwise the index is built from the loaded [`AptState`] and
+    ///   persisted to the search cache for next time.
     ///
     /// `apt_cfg` supplies everything: the lists directory and source lookup
     /// used to validate the cache (`Dir::State::lists`), and the search
