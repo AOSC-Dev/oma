@@ -148,6 +148,11 @@ impl IndexSource {
     pub fn is_local_deb(&self) -> bool {
         matches!(self.kind, SourceKind::LocalDeb)
     }
+
+    /// Whether this source is a configured repository index.
+    pub fn is_repository(&self) -> bool {
+        matches!(self.kind, SourceKind::Repository)
+    }
 }
 
 /// Parse `/var/lib/apt/lists/` and return all package entries paired with
