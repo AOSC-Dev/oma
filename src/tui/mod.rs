@@ -109,8 +109,10 @@ impl Searcher {
     #[allow(dead_code)]
     /// Refresh status metadata from fresh dpkg status data.
     pub(crate) fn refresh(&mut self, state: &AptState) {
-        if let Searcher::Local(indicium_search) = self {
-            indicium_search.refresh_from(state);
+        match self {
+            Searcher::Local(indicium_search) => indicium_search.refresh_from(state),
+            #[cfg(feature = "dbus")]
+            Searcher::Amo { .. } => {}
         }
     }
 }
