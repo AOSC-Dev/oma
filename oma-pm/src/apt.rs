@@ -100,12 +100,17 @@ pub struct OmaApt {
     pub(crate) conn: OnceCell<Connection>,
     sysroot: PathBuf,
     pub(crate) apt_lock: RefCell<Option<AptLockGuard>>,
+    /// Failure of apt's dpkg status corrections, deferred until a transaction
+    /// takes the apt lock so that read-only commands remain usable.
+    dpkg_status_error: RefCell<Option<AptErrors>>,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum OmaAptError {
     #[error("Failed to create packages index cache")]
     CreateCache(AptErrors),
+    #[error("Failed to apply dpkg status corrections")]
+    ApplyDpkgStatus(AptErrors),
     #[error("Path {0} does not exist.")]
     PathNotExist(String),
     #[error("Failed to set upgrade mode")]
@@ -142,8 +147,6 @@ pub enum OmaAptError {
     FailedGetAvailableSpace(std::io::Error),
     #[error("Failed to run `dpkg --configure -a': {0}")]
     DpkgFailedConfigure(std::io::Error),
-    #[error("Failed to run `dpkg --triggers-only --pending': {0}")]
-    DpkgTriggers(std::io::Error),
     #[error("Insufficient disk space: {0} needed, but only {1} is available.")]
     DiskSpaceInsufficient(HumanBytes, HumanBytes),
     #[error("Unable to mark package status")]
@@ -224,7 +227,16 @@ impl OmaApt {
         Self::init_config(args)?;
 
         let cache = new_cache!(&local_debs).map_err(OmaAptError::CreateCache)?;
-        cache.depcache().apply_status();
+        // Apply apt's corrections for packages in non-ok dpkg states
+        // (half-installed packages are marked for removal, unpacked or
+        // half-configured ones are kept so that apt's `--configure --pending`
+        // can finish them). A failure is deferred to the transaction path so
+        // that read-only commands keep working on a broken system.
+        let dpkg_status_error = if cache.depcache().apply_status() {
+            None
+        } else {
+            Some(AptErrors::new())
+        };
         cache.depcache().mark_and_sweep();
 
         Ok(Self {
@@ -240,6 +252,7 @@ impl OmaApt {
             conn: OnceCell::new(),
             sysroot: sysroot.into(),
             apt_lock: RefCell::new(None),
+            dpkg_status_error: RefCell::new(dpkg_status_error),
         })
     }
 
@@ -674,72 +687,52 @@ impl OmaApt {
         self.cache.fix_broken();
     }
 
-    pub fn fix_dpkg_status(
-        &self,
-        need_reconfigure: bool,
-        need_retriggers: bool,
-    ) -> OmaAptResult<()> {
+    /// Whether dpkg's journal is non-empty, i.e. whether the last dpkg run
+    /// was interrupted.
+    ///
+    /// apt refuses to take its lock (and therefore to run anything) until the
+    /// journal is replayed, see `debSystem::Lock()`'s `CheckUpdates()`.
+    pub fn dpkg_journal_dirty(&self) -> bool {
+        dpkg_journal_dirty(Path::new(&self.sysroot()))
+    }
+
+    /// Whether dpkg has unfinished work that a plain apt transaction would
+    /// not necessarily pick up.
+    ///
+    /// A dirty journal is the obvious case. Packages can also be left
+    /// unpacked, half-configured or with pending triggers while the journal is
+    /// empty (for example after a `dpkg --no-triggers` run); apt only finishes
+    /// them when it happens to run dpkg, so a transaction with nothing to do
+    /// would leave them behind. `dpkg --configure -a` completes all of them.
+    pub fn dpkg_state_needs_repair(&self) -> bool {
+        if self.dpkg_journal_dirty() {
+            return true;
+        }
+
+        self.cache
+            .packages(&PackageSort::default().installed())
+            .any(|pkg| state_needs_repair(pkg.current_state()))
+    }
+
+    /// Complete the dpkg states detected by [`Self::dpkg_state_needs_repair`].
+    ///
+    /// Must run before [`Self::ensure_apt_frontend_locked`], since apt refuses
+    /// to lock while `/var/lib/dpkg/updates` is non-empty.
+    /// `dpkg --configure -a` replays the journal, configures pending packages
+    /// and processes pending triggers in one run, so no separate
+    /// `--triggers-only` pass is needed.
+    pub fn repair_dpkg_state(&self) -> OmaAptResult<()> {
         if self.dry_run {
-            debug!("In dry-run mode, no fix dpkg status");
+            debug!("In dry-run mode, no dpkg state repair");
             return Ok(());
         }
 
-        if need_reconfigure {
-            self.run_dpkg_configure()?;
+        if !self.dpkg_state_needs_repair() {
+            return Ok(());
         }
 
-        if need_retriggers {
-            self.run_dpkg_triggers()?;
-        }
-
-        Ok(())
-    }
-
-    pub fn is_needs_fix_dpkg_status(&self) -> Result<(bool, bool), OmaAptError> {
-        let sort = PackageSort::default().installed();
-        let pkgs = self.cache.packages(&sort);
-        let mut need_reconfigure = false;
-        let mut need_retriggers = false;
-        let dpkg_update_path = Path::new(&self.sysroot()).join("var/lib/dpkg/updates");
-
-        if dpkg_update_path
-            .read_dir()
-            .is_ok_and(|dir| dir.count() != 0)
-        {
-            need_reconfigure = true;
-            need_retriggers = true;
-        } else {
-            for pkg in pkgs {
-                if pkg.current_state() == PkgCurrentState::Installed {
-                    continue;
-                }
-
-                debug!(
-                    "pkg {} current state is {:?}",
-                    pkg.fullname(true),
-                    pkg.current_state()
-                );
-                match pkg.current_state() {
-                    PkgCurrentState::NotInstalled | PkgCurrentState::HalfInstalled => {
-                        pkg.mark_reinstall(true);
-                    }
-                    PkgCurrentState::HalfConfigured | PkgCurrentState::UnPacked => {
-                        need_reconfigure = true;
-                    }
-                    PkgCurrentState::TriggersAwaited | PkgCurrentState::TriggersPending => {
-                        need_retriggers = true;
-                    }
-                    _ => continue,
-                }
-            }
-        }
-
-        debug!(
-            "need_reconfigure: {} need_retriggers: {}",
-            need_reconfigure, need_retriggers
-        );
-
-        Ok((need_reconfigure, need_retriggers))
+        debug!("dpkg has unfinished state, running `dpkg --configure -a'");
+        self.run_dpkg_configure()
     }
 
     /// Resolve apt dependencies
@@ -809,25 +802,7 @@ impl OmaApt {
     pub(crate) fn run_dpkg_configure(&self) -> OmaAptResult<()> {
         debug!("Running `dpkg --configure -a' ...");
 
-        let cmd = Command::new("dpkg")
-            .arg("--root")
-            .arg(self.sysroot())
-            .arg("--configure")
-            .arg("-a")
-            .spawn()
-            .map_err(OmaAptError::DpkgFailedConfigure)?;
-
-        dpkg_exit_status(cmd)
-    }
-
-    pub(crate) fn run_dpkg_triggers(&self) -> OmaAptResult<()> {
-        debug!("Running `dpkg --triggers-only -a' ...");
-
-        let cmd = Command::new("dpkg")
-            .arg("--root")
-            .arg(self.sysroot())
-            .arg("--triggers-only")
-            .arg("-a")
+        let cmd = dpkg_configure_cmd(&self.sysroot())
             .spawn()
             .map_err(OmaAptError::DpkgFailedConfigure)?;
 
@@ -930,6 +905,10 @@ impl OmaApt {
     }
 
     pub fn ensure_apt_frontend_locked(&self) -> OmaAptResult<()> {
+        if let Some(errors) = self.dpkg_status_error.borrow_mut().take() {
+            return Err(OmaAptError::ApplyDpkgStatus(errors));
+        }
+
         let mut lock_slot = self.apt_lock.borrow_mut();
         if lock_slot.is_none() {
             let guard = AptLockGuard::acquire()?;
@@ -1198,6 +1177,36 @@ impl OmaApt {
 
         Ok(())
     }
+}
+
+/// Build the `dpkg --configure -a` command for the given sysroot.
+fn dpkg_configure_cmd(sysroot: &str) -> Command {
+    let mut cmd = Command::new("dpkg");
+    cmd.arg("--root").arg(sysroot).arg("--configure").arg("-a");
+    cmd
+}
+
+/// Whether a package state is finished by `dpkg --configure -a`.
+///
+/// `HalfInstalled` is intentionally absent: dpkg skips such packages, and
+/// apt's `apply_status()` marks them for removal instead.
+fn state_needs_repair(state: PkgCurrentState) -> bool {
+    matches!(
+        state,
+        PkgCurrentState::UnPacked
+            | PkgCurrentState::HalfConfigured
+            | PkgCurrentState::TriggersAwaited
+            | PkgCurrentState::TriggersPending
+    )
+}
+
+/// Whether dpkg's journal directory (`var/lib/dpkg/updates`) is non-empty,
+/// i.e. whether the last dpkg run was interrupted.
+fn dpkg_journal_dirty(sysroot: &Path) -> bool {
+    sysroot
+        .join("var/lib/dpkg/updates")
+        .read_dir()
+        .is_ok_and(|dir| dir.count() != 0)
 }
 
 fn dpkg_exit_status(mut cmd: std::process::Child) -> Result<(), OmaAptError> {
@@ -1613,4 +1622,56 @@ fn broken_pkg(cache: &Cache, pkg: &Package, now: bool) -> Vec<Vec<BrokenPackage>
     }
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn detects_dirty_dpkg_journal() {
+        let root = std::env::temp_dir().join(format!("oma-dpkg-journal-{}", std::process::id()));
+        let updates = root.join("var/lib/dpkg/updates");
+        fs::create_dir_all(&updates).unwrap();
+
+        assert!(!dpkg_journal_dirty(&root));
+
+        fs::write(updates.join("0000"), b"Package: foo\n").unwrap();
+        assert!(dpkg_journal_dirty(&root));
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn replays_the_journal_with_configure_pending() {
+        let cmd = dpkg_configure_cmd("/tmp/root");
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+
+        assert_eq!(args, ["--root", "/tmp/root", "--configure", "-a"]);
+    }
+
+    #[test]
+    fn detects_states_finished_by_configure_pending() {
+        for state in [
+            PkgCurrentState::UnPacked,
+            PkgCurrentState::HalfConfigured,
+            PkgCurrentState::TriggersAwaited,
+            PkgCurrentState::TriggersPending,
+        ] {
+            assert!(state_needs_repair(state));
+        }
+
+        for state in [
+            PkgCurrentState::Installed,
+            PkgCurrentState::HalfInstalled,
+            PkgCurrentState::ConfigFiles,
+            PkgCurrentState::NotInstalled,
+        ] {
+            assert!(!state_needs_repair(state));
+        }
+    }
 }
