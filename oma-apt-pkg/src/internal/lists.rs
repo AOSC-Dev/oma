@@ -144,7 +144,7 @@ impl IndexSource {
         matches!(self.kind, SourceKind::DpkgStatus)
     }
 
-    /// Whether this source is a local `.deb` file.
+    /// Whether this source is a local `.deb` rather than an index.
     pub fn is_local_deb(&self) -> bool {
         matches!(self.kind, SourceKind::LocalDeb)
     }
