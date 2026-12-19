@@ -13,8 +13,8 @@ mod internal;
 
 #[cfg(feature = "apt-lists")]
 pub use api::{
-    AptState, Arch, Control, Group, Package, PackageKey, QueryResolution, ResolvedPackage, Source,
-    SourceKind, Version,
+    AptState, Arch, Control, Group, Package, PackageKey, PackageResolver, QueryResolution,
+    ResolvedPackage, Source, SourceKind, Version,
 };
 pub use internal::dpkg::DpkgError;
 #[cfg(feature = "apt-lists")]

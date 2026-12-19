@@ -7,7 +7,8 @@ use clap_complete::ArgValueCompleter;
 use dialoguer::console::{StyledObject, style};
 use oma_apt_pkg::apt_sources::{IndexTargetTemplates, substitute};
 use oma_apt_pkg::{
-    AptConfig, AptExtendedStates, AptState, Control, Package, ResolvedPackage, Source, Version,
+    AptConfig, AptExtendedStates, AptState, Control, Package, PackageResolver, ResolvedPackage,
+    Source, Version,
 };
 use oma_logger::info;
 use oma_utils::human_bytes::HumanBytes;
@@ -78,7 +79,7 @@ impl CliExecuter for Show {
         // Resolve each query against the unified package state — apt lists
         // plus the live dpkg status, selected by architecture the way apt
         // selects a package.
-        let resolution = state.resolve(packages);
+        let resolution = PackageResolver::new(&state).resolve(packages);
 
         handle_no_result(
             resolution.no_match.iter().map(String::as_str).collect(),

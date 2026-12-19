@@ -178,9 +178,12 @@ impl<'a> Package<'a> {
         identities.len()
     }
 
-    /// The version apt would install: whatever the caller has already
-    /// selected, or the highest one for a bare package view.
-    pub fn candidate(&self) -> Option<&'a Version> {
+    /// The highest version of this package by Debian version ordering.
+    ///
+    /// This is what a bare package view displays; it is not apt's
+    /// policy-selected candidate (pinning and priorities are not modelled
+    /// here).
+    pub fn highest_version(&self) -> Option<&'a Version> {
         self.versions()
             .iter()
             .max_by(|a, b| a.parsed_version().cmp(&b.parsed_version()))

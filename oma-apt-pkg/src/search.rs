@@ -272,7 +272,7 @@ impl IndiciumSearch {
             // with its own installed version — the preferred architecture's
             // newer candidate is not an upgrade for it.
             let package = group.installed_package().unwrap_or(preferred);
-            let Some(candidate) = package.candidate() else {
+            let Some(candidate) = package.highest_version() else {
                 continue;
             };
             let installed = package.installed_version();
@@ -356,7 +356,7 @@ fn search_status(installed: Option<&str>, candidate: Option<&str>) -> PackageSta
 }
 
 fn search_entry(name: &str, package: &crate::Package<'_>, has_dbg: bool) -> Option<SearchEntry> {
-    let candidate = package.candidate()?;
+    let candidate = package.highest_version()?;
     let installed = package.installed_version();
     let description = candidate
         .control
