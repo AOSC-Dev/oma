@@ -252,6 +252,15 @@ fn local_deb_resolves_only_its_own_version() {
     .unwrap();
     state.insert_deb(&path).unwrap();
 
+    let by_name = state.resolve(vec!["foo".into()]);
+    assert_eq!(by_name.resolved.len(), 1);
+    assert!(
+        by_name.resolved[0]
+            .versions
+            .iter()
+            .all(|version| version.version() != Some("9") && !version.is_local_only())
+    );
+
     let resolution = state.resolve(vec![path.to_string_lossy().into_owned()]);
     assert_eq!(resolution.resolved.len(), 1);
     let versions = &resolution.resolved[0].versions;
@@ -386,8 +395,57 @@ fn local_deb_keeps_its_control_when_the_repo_has_the_same_version() {
         mixed.resolved[1]
             .versions
             .iter()
-            .all(|version| version.is_local_deb())
+            .all(|version| version.is_local_only())
     );
+}
+
+#[test]
+fn identical_local_and_index_records_share_one_version() {
+    let mut state = state("amd64", &["amd64"]);
+    add(&mut state, "foo", "1", "amd64");
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("foo_1_amd64.deb");
+    std::fs::write(
+        &path,
+        crate::deb::test_util::build_deb(
+            "Package: foo\nVersion: 1\nArchitecture: amd64\nDescription: test\n",
+        ),
+    )
+    .unwrap();
+    state.insert_deb(&path).unwrap();
+
+    let package = state.package("foo", &Arch::new("amd64")).unwrap();
+    assert_eq!(package.versions().len(), 1);
+    let sources = &package.versions()[0].sources;
+    assert!(sources.iter().any(Source::is_repository));
+    assert!(sources.iter().any(Source::is_local_deb));
+    assert_eq!(package.version_count(), 1);
+
+    // A normal package query still sees the indexed version.
+    let by_name = state.resolve(vec!["foo".into()]);
+    assert_eq!(by_name.resolved.len(), 1);
+    assert_eq!(by_name.resolved[0].versions[0].sources.len(), 2);
+
+    // The path query finds the local file inside that shared record.
+    let by_path = state.resolve(vec![path.to_string_lossy().into_owned()]);
+    assert_eq!(by_path.resolved.len(), 1);
+    assert!(by_path.resolved[0].local);
+}
+
+#[test]
+fn repository_records_with_same_version_but_different_control_stay_separate() {
+    let mut state = state("amd64", &["amd64"]);
+    add(&mut state, "foo", "1", "amd64");
+    add_pair(
+        &mut state,
+        control("foo", "1", "amd64", "other"),
+        source("amd64", "preview"),
+    );
+
+    let package = state.package("foo", &Arch::new("amd64")).unwrap();
+    assert_eq!(package.versions().len(), 2);
+    assert_eq!(package.version_count(), 1);
 }
 
 #[test]
@@ -451,7 +509,7 @@ fn local_deb_does_not_shadow_an_indexed_architecture() {
         plain.resolved[0]
             .versions
             .iter()
-            .all(|version| !version.is_local_deb())
+            .all(|version| !version.is_local_only())
     );
 
     // An explicit native query must not match the local-only native arch.
@@ -474,6 +532,6 @@ fn repository_suite_named_local_deb_is_still_a_repository() {
     assert_eq!(resolution.resolved.len(), 1);
     let versions = &resolution.resolved[0].versions;
     assert_eq!(versions.len(), 1);
-    assert!(!versions[0].is_local_deb());
+    assert!(!versions[0].is_local_only());
     assert_eq!(versions[0].sources[0].kind, SourceKind::Repository);
 }

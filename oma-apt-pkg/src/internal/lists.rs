@@ -58,6 +58,33 @@ pub struct PackageEntry {
 }
 
 impl PackageEntry {
+    /// Whether two package records describe the same package content.
+    ///
+    /// Fields that only say where the record was read from (`Filename`,
+    /// `Size`, `SHA256`, `Description-md5`) are ignored, so an index record,
+    /// a status record and a local `.deb` control record for the same version
+    /// can be recognised as the same version.
+    pub(crate) fn same_version_content(&self, other: &Self) -> bool {
+        self.package == other.package
+            && self.version == other.version
+            && self.architecture == other.architecture
+            && self.description == other.description
+            && self.maintainer == other.maintainer
+            && self.installed_size == other.installed_size
+            && self.depends == other.depends
+            && self.pre_depends == other.pre_depends
+            && self.recommends == other.recommends
+            && self.suggests == other.suggests
+            && self.breaks == other.breaks
+            && self.conflicts == other.conflicts
+            && self.replaces == other.replaces
+            && self.provides == other.provides
+            && self.section == other.section
+            && self.priority == other.priority
+            && self.homepage == other.homepage
+            && self.multi_arch == other.multi_arch
+    }
+
     /// The display full name, `name:arch`, like apt's `Package:` line.
     ///
     /// Mirrors apt's `PkgIterator::FullName(Pretty)`: with `pretty == false`

@@ -89,10 +89,10 @@ impl Versions {
                             push_or_merge(&mut versions, (**version).clone())
                         }
                         Pending::Source { version, source } => {
-                            if let Some(existing) = versions
-                                .iter_mut()
-                                .find(|existing| existing.version() == Some(version.as_str()))
-                                && !existing.sources.contains(source)
+                            if let Some(existing) = versions.iter_mut().find(|existing| {
+                                existing.version() == Some(version.as_str())
+                                    && !existing.is_local_only()
+                            }) && !existing.sources.contains(source)
                             {
                                 existing.sources.push(source.clone());
                             }
@@ -422,33 +422,36 @@ impl AptState {
         // native package (APT attaches `all` versions there), but must not
         // also return that package's native builds.
         let all_only = parsed.arch == Some(Arch::ALL);
-        // Locally inserted `.deb` records describe a file, not an apt
-        // archive: a normal package query must not see them even when both
-        // are present in one invocation.
-        let has_local = versions.iter().any(Version::is_local_deb);
-        let selected: Cow<'a, [Version]> =
-            if !has_local && !all_only && parsed.version.is_none() && parsed.branch.is_none() {
-                Cow::Borrowed(versions)
-            } else {
-                Cow::Owned(
-                    versions
-                        .iter()
-                        .filter(|version| !version.is_local_deb())
-                        .filter(|version| !all_only || version.is_all())
-                        .filter(|version| matches_version(version, parsed.version, parsed.branch))
-                        .filter_map(|version| {
-                            // A branch query reports only the sources of that
-                            // branch; a version may also be in other suites.
-                            let Some(branch) = parsed.branch else {
-                                return Some(version.clone());
-                            };
-                            let mut version = version.clone();
-                            version.sources.retain(|source| source.suite == branch);
-                            (!version.sources.is_empty()).then_some(version)
-                        })
-                        .collect(),
-                )
-            };
+        // Locally inserted `.deb` records that only describe a file must not
+        // appear in normal package queries. A version also present in an
+        // index still does: its sources list both provenances.
+        let has_local_only = versions.iter().any(Version::is_local_only);
+        let selected: Cow<'a, [Version]> = if !has_local_only
+            && !all_only
+            && parsed.version.is_none()
+            && parsed.branch.is_none()
+        {
+            Cow::Borrowed(versions)
+        } else {
+            Cow::Owned(
+                versions
+                    .iter()
+                    .filter(|version| !version.is_local_only())
+                    .filter(|version| !all_only || version.is_all())
+                    .filter(|version| matches_version(version, parsed.version, parsed.branch))
+                    .filter_map(|version| {
+                        // A branch query reports only the sources of that
+                        // branch; a version may also be in other suites.
+                        let Some(branch) = parsed.branch else {
+                            return Some(version.clone());
+                        };
+                        let mut version = version.clone();
+                        version.sources.retain(|source| source.suite == branch);
+                        (!version.sources.is_empty()).then_some(version)
+                    })
+                    .collect(),
+            )
+        };
         if selected.is_empty() {
             return false;
         }
@@ -457,6 +460,7 @@ impl AptState {
             key: PackageKey::new(name, (*arch).clone()),
             versions: selected,
             arch: parsed.arch.map(Arch::new),
+            local: false,
         });
         true
     }
@@ -497,6 +501,7 @@ impl AptState {
             key,
             versions: Cow::Borrowed(&versions[index..index + 1]),
             arch: None,
+            local: true,
         });
         true
     }
@@ -740,28 +745,14 @@ fn add_index(data: &mut AptStateData, native: &Arch, entries: Vec<Control>, sour
 }
 
 fn has_indexed_version(versions: &[Version]) -> bool {
-    versions.iter().any(|version| !version.is_local_deb())
+    versions.iter().any(|version| !version.is_local_only())
 }
 
 fn push_or_merge(versions: &mut Vec<Version>, version: Version) {
-    let new_is_local = version.sources.iter().any(Source::is_local_deb);
-    if let Some(existing) = versions.iter_mut().find(|existing| {
-        if existing.version() != version.version() || existing.arch != version.arch {
-            return false;
-        }
-        if new_is_local {
-            // Keep distinct local files separate, but coalesce re-inserting
-            // the same file.
-            existing
-                .sources
-                .iter()
-                .any(|source| source.is_local_deb() && version.sources.contains(source))
-        } else {
-            // A local `.deb` keeps its own control record; never merge it
-            // with an indexed version of the same identity.
-            !existing.sources.iter().any(Source::is_local_deb)
-        }
-    }) {
+    if let Some(existing) = versions
+        .iter_mut()
+        .find(|existing| versions_can_merge(existing, &version))
+    {
         for source in version.sources {
             if !existing.sources.contains(&source) {
                 existing.sources.push(source);
@@ -770,6 +761,35 @@ fn push_or_merge(versions: &mut Vec<Version>, version: Version) {
     } else {
         versions.push(version);
     }
+}
+
+/// Whether two version records describe the same package version.
+///
+/// Apt merges records with the same package, version and content into one
+/// version with several files. A dpkg status record always augments an
+/// existing index version; distinct local files stay distinct, but a local
+/// file with the same content as an index record shares its version.
+fn versions_can_merge(existing: &Version, incoming: &Version) -> bool {
+    if existing.version() != incoming.version() || existing.arch != incoming.arch {
+        return false;
+    }
+
+    let incoming_is_status = incoming.sources.iter().all(Source::is_dpkg_status);
+    if incoming_is_status {
+        return !existing.is_local_only();
+    }
+
+    if incoming.has_local_source() && existing.has_local_source() {
+        // Coalesce re-inserting the same local file, but keep different
+        // files distinct even when their control records match.
+        return incoming
+            .sources
+            .iter()
+            .filter(|source| source.is_local_deb())
+            .all(|source| existing.sources.contains(source));
+    }
+
+    existing.control.same_version_content(&incoming.control)
 }
 
 #[cfg(test)]

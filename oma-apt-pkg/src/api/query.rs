@@ -13,6 +13,8 @@ pub struct ResolvedPackage<'a> {
     pub versions: Cow<'a, [Version]>,
     /// The architecture selector the query carried, if any.
     pub arch: Option<Arch>,
+    /// Whether this result came from a local `.deb` path query.
+    pub local: bool,
 }
 
 /// Result of resolving package queries.

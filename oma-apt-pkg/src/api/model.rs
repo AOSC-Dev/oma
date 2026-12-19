@@ -31,10 +31,17 @@ impl Version {
         self.arch.is_all()
     }
 
-    /// Whether this version came from a local `.deb` rather than an index or
-    /// the dpkg status file.
-    pub fn is_local_deb(&self) -> bool {
+    /// Whether any of this version's sources is a local `.deb`.
+    pub fn has_local_source(&self) -> bool {
         self.sources.iter().any(Source::is_local_deb)
+    }
+
+    /// Whether every source of this version is a local `.deb`.
+    ///
+    /// Such a record describes a file rather than a package available to
+    /// ordinary name queries.
+    pub fn is_local_only(&self) -> bool {
+        !self.sources.is_empty() && self.sources.iter().all(Source::is_local_deb)
     }
 
     /// The architecture apt would display for this version (`all` or the
