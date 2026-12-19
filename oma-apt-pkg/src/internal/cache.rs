@@ -21,8 +21,9 @@ pub(crate) const CACHE_HEADER_LEN: usize = 16;
 // Bump when the generated index set or the archived cache layout changes:
 // `2` is the architecture-keyed payload with source kinds, the
 // native/ordered architectures and the search entry's preferred
-// architecture; older caches are rebuilt.
-pub(crate) const CACHE_VERSION: u32 = 2;
+// architecture; `3` keeps package groups and architectures in insertion
+// order; older caches are rebuilt.
+pub(crate) const CACHE_VERSION: u32 = 3;
 
 /// Whether `bytes` begins with a valid header for `magic` (magic + current
 /// version).

@@ -83,16 +83,11 @@ impl<'a> Group<'a> {
     }
 
     /// The installed package in this group. Search compares this package's
-    /// candidate with its own installed version, not the preferred
-    /// architecture's candidate. Package order makes the choice deterministic
-    /// when several architectures are installed.
+    /// newest version with its own installed version, not the preferred
+    /// architecture's newest version. Package order makes the choice
+    /// deterministic when several architectures are installed.
     pub fn installed_package(&self) -> Option<Package<'a>> {
-        self.state
-            .package_order(self.name)
-            .iter()
-            .filter_map(|arch| self.package(arch))
-            .find(|package| package.is_installed())
-            .or_else(|| self.packages().find(|package| package.is_installed()))
+        self.packages().find(|package| package.is_installed())
     }
 
     /// The installed version of the installed package in this group, if any.

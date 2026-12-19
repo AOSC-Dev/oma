@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use glob_match::glob_match;
+use indexmap::IndexMap;
 use oma_logger::debug;
 
 use deb822_fast::FromDeb822Paragraph;
@@ -39,11 +40,9 @@ pub struct AptState {
     architectures: Vec<Arch>,
     /// name → per-arch versions (apt's Group → Package → Version). Versions
     /// read from the mapped cache are deserialized on first access. A group
-    /// has a handful of architectures at most, so they live in a list: one
-    /// small allocation per package instead of a hash table.
-    groups: HashMap<String, Vec<(Arch, Versions)>>,
-    /// Package insertion order per group, which apt's `:any` follows.
-    package_order: HashMap<String, Vec<Arch>>,
+    /// has a handful of architectures at most; the ordered maps keep apt's
+    /// package and group insertion order reproducible.
+    groups: IndexMap<String, IndexMap<Arch, Versions>>,
     /// name → arch → installed version. Nested so a package view can look
     /// itself up without building a [`PackageKey`].
     installed: HashMap<String, HashMap<Arch, String>>,
@@ -168,8 +167,7 @@ impl AptState {
         )?;
 
         let mut data = AptStateData {
-            groups: HashMap::new(),
-            package_order: HashMap::new(),
+            groups: IndexMap::new(),
             native_arch: native.clone(),
             architectures: architectures.clone(),
             files: crate::internal::cache::collect(&lists_dir, &lookup, cfg, &archs),
@@ -193,10 +191,11 @@ impl AptState {
         status_path: PathBuf,
         files: Vec<CacheFile>,
     ) -> Self {
-        let (groups, package_order) = {
+        let groups = {
             let data = archive.archived();
 
-            let mut groups = HashMap::with_capacity(data.groups.len());
+            let mut groups: IndexMap<String, IndexMap<Arch, Versions>> =
+                IndexMap::with_capacity(data.groups.len());
             for (name, packages) in data.groups.iter() {
                 let arches = packages
                     .iter()
@@ -209,29 +208,17 @@ impl AptState {
                             },
                         )
                     })
-                    .collect();
+                    .collect::<IndexMap<_, _>>();
                 groups.insert(from_archived::<String>(name), arches);
             }
 
-            let package_order = data
-                .package_order
-                .iter()
-                .map(|(name, order)| {
-                    (
-                        from_archived::<String>(name),
-                        order.iter().map(from_archived::<Arch>).collect(),
-                    )
-                })
-                .collect();
-
-            (groups, package_order)
+            groups
         };
 
         Self {
             native,
             architectures,
             groups,
-            package_order,
             installed: HashMap::new(),
             status_path,
             files,
@@ -244,7 +231,6 @@ impl AptState {
     fn from_data(data: AptStateData, status_path: PathBuf) -> Self {
         let AptStateData {
             groups,
-            package_order,
             native_arch,
             architectures,
             files,
@@ -258,16 +244,15 @@ impl AptState {
                     packages
                         .into_iter()
                         .map(|(arch, versions)| (arch, Versions::Owned(versions)))
-                        .collect::<Vec<_>>(),
+                        .collect::<IndexMap<_, _>>(),
                 )
             })
-            .collect();
+            .collect::<IndexMap<_, _>>();
 
         Self {
             native: native_arch,
             architectures,
             groups,
-            package_order,
             installed: HashMap::new(),
             status_path,
             files,
@@ -304,13 +289,11 @@ impl AptState {
     /// The package built for `arch`, if any.
     pub fn package<'a>(&'a self, name: &str, arch: &Arch) -> Option<Package<'a>> {
         let (name, packages) = self.groups.get_key_value(name)?;
-        let (arch, _) = packages
-            .iter()
-            .find(|(candidate, _)| candidate.as_str() == arch.as_str())?;
+        let (arch, _) = packages.get_key_value(arch.as_str())?;
         Some(Package::new(self, name, arch))
     }
 
-    /// All package groups, in no particular order.
+    /// All package groups, in insertion order.
     pub fn groups<'a>(&'a self) -> impl Iterator<Item = Group<'a>> + 'a {
         self.groups.keys().map(|name| Group::new(self, name))
     }
@@ -515,44 +498,31 @@ impl AptState {
         true
     }
 
-    /// Package architectures in insertion order (apt's group package order).
-    /// Status-only packages are appended during the status merge.
-    pub(crate) fn package_order(&self, name: &str) -> &[Arch] {
-        self.package_order
-            .get(name)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-    }
-
     /// The versions of `name:arch`, deserializing a mapped package on first
     /// access.
     pub(crate) fn versions_of<'a>(&'a self, name: &str, arch: &Arch) -> &'a [Version] {
         let Some(packages) = self.groups.get(name) else {
             return &[];
         };
-        let Some((_, versions)) = packages
-            .iter()
-            .find(|(candidate, _)| candidate.as_str() == arch.as_str())
-        else {
+        let Some((_, versions)) = packages.get_key_value(arch.as_str()) else {
             return &[];
         };
         versions.get(|| self.deserialize(name, arch))
     }
 
-    /// The architectures `name` has, in no particular order.
+    /// The architectures `name` has, in insertion order.
     pub(crate) fn archs_of<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a Arch> + 'a {
         self.groups
             .get(name)
             .into_iter()
-            .flat_map(|packages| packages.iter().map(|(arch, _)| arch))
+            .flat_map(|packages| packages.keys())
     }
 
     /// The `name:arch` package architecture, if the group has one.
     pub(crate) fn arch_of<'a>(&'a self, name: &str, arch: &str) -> Option<&'a Arch> {
         self.groups
             .get(name)?
-            .iter()
-            .find(|(candidate, _)| candidate.as_str() == arch)
+            .get_key_value(arch)
             .map(|(arch, _)| arch)
     }
 
@@ -593,8 +563,7 @@ impl AptState {
         }
         self.groups
             .get(name)?
-            .iter()
-            .map(|(arch, _)| arch)
+            .keys()
             .find(|arch| has_indexed_version(self.versions_of(name, arch)))
     }
 
@@ -603,11 +572,11 @@ impl AptState {
             Some(Arch::ALL) | Some(Arch::NATIVE) => self
                 .arch_of(name, self.native.as_str())
                 .filter(|arch| has_indexed_version(self.versions_of(name, arch))),
-            Some(Arch::ANY) => self.package_order.get(name).and_then(|order| {
-                order
-                    .iter()
-                    .find(|arch| has_indexed_version(self.versions_of(name, arch)))
-            }),
+            Some(Arch::ANY) => self
+                .groups
+                .get(name)?
+                .keys()
+                .find(|arch| has_indexed_version(self.versions_of(name, arch))),
             None => self.preferred_arch(name),
             Some(arch) => self
                 .arch_of(name, arch)
@@ -616,20 +585,11 @@ impl AptState {
     }
 
     fn insert_version(&mut self, name: &str, arch: Arch, version: Version) {
-        let key = name.to_string();
-        let packages = self.groups.entry(key.clone()).or_default();
-
-        if let Some((_, versions)) = packages
-            .iter_mut()
-            .find(|(candidate, _)| candidate.as_str() == arch.as_str())
-        {
+        let packages = self.groups.entry(name.to_string()).or_default();
+        if let Some(versions) = packages.get_mut(&arch) {
             versions.push(version);
         } else {
-            self.package_order
-                .entry(key)
-                .or_default()
-                .push(arch.clone());
-            packages.push((arch, Versions::Owned(vec![version])));
+            packages.insert(arch, Versions::Owned(vec![version]));
         }
     }
 
@@ -649,10 +609,7 @@ impl AptState {
         let Some(packages) = self.groups.get_mut(name) else {
             return false;
         };
-        let Some((_, slot)) = packages
-            .iter_mut()
-            .find(|(candidate, _)| candidate.as_str() == arch.as_str())
-        else {
+        let Some(slot) = packages.get_mut(arch) else {
             return false;
         };
 
@@ -768,16 +725,6 @@ fn add_index(data: &mut AptStateData, native: &Arch, entries: Vec<Control>, sour
             arch: version_arch,
         };
 
-        if !data
-            .groups
-            .get(&name)
-            .is_some_and(|packages| packages.contains_key(&package_arch))
-        {
-            data.package_order
-                .entry(name.clone())
-                .or_default()
-                .push(package_arch.clone());
-        }
         push_or_merge(
             data.groups
                 .entry(name)

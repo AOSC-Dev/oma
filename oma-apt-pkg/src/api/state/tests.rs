@@ -23,8 +23,7 @@ fn state(native: &str, archs: &[&str]) -> AptState {
     AptState {
         native: Arch::new(native),
         architectures: archs.iter().map(|arch| Arch::new(*arch)).collect(),
-        groups: HashMap::new(),
-        package_order: HashMap::new(),
+        groups: IndexMap::new(),
         installed: HashMap::new(),
         status_path: PathBuf::new(),
         files: Vec::new(),
@@ -268,8 +267,7 @@ fn state_cache_roundtrips() {
     add(&mut state, "foo", "3", "all");
 
     let mut data = AptStateData {
-        groups: HashMap::new(),
-        package_order: HashMap::new(),
+        groups: IndexMap::new(),
         native_arch: Arch::new("amd64"),
         architectures: vec![Arch::new("amd64"), Arch::new("i386")],
         files: Vec::new(),
@@ -304,7 +302,7 @@ fn state_cache_roundtrips() {
     assert_eq!(loaded.groups.len(), 1);
     assert_eq!(loaded.groups["foo"].len(), 2);
     assert_eq!(
-        loaded.package_order["foo"],
+        loaded.groups["foo"].keys().cloned().collect::<Vec<_>>(),
         vec![Arch::new("amd64"), Arch::new("i386")]
     );
     assert_eq!(loaded.versions_of("foo", &Arch::new("amd64")).len(), 2);

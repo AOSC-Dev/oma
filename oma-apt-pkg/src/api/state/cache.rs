@@ -1,7 +1,8 @@
 //! The rkyv cache for the Packages half of [`AptState`](super::AptState).
 
-use std::collections::HashMap;
 use std::path::Path;
+
+use indexmap::IndexMap;
 
 use super::super::arch::Arch;
 use super::super::model::Version;
@@ -14,8 +15,9 @@ const STATE_CACHE_MAGIC: &[u8; 8] = b"OMAST\x00\x00\x00";
 /// live and merged after loading, like apt's status cache refresh.
 #[derive(Debug, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub(super) struct AptStateData {
-    pub(super) groups: HashMap<String, HashMap<Arch, Vec<Version>>>,
-    pub(super) package_order: HashMap<String, Vec<Arch>>,
+    /// Package groups and architectures in insertion order, matching apt's
+    /// deterministic package order within a group.
+    pub(super) groups: IndexMap<String, IndexMap<Arch, Vec<Version>>>,
     /// Native architecture the groups were built for; `all` versions are
     /// attached to it and must not be reused under a different one.
     pub(super) native_arch: Arch,
