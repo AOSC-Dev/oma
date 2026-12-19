@@ -4,7 +4,7 @@
 .SH NAME
 remove \- 删除软件包
 .SH SYNOPSIS
-\fBremove\fR [\fB\-y\fR|\fB\-\-yes\fR] [\fB\-f\fR|\fB\-\-fix\-broken\fR] [\fB\-\-fix\-dpkg\-status\fR] [\fB\-\-force\-unsafe\-io\fR] [\fB\-\-force\-yes\fR] [\fB\-\-force\-confnew\fR] [\fB\-\-no\-autoremove\fR] [\fB\-\-remove\-config\fR] [\fB\-\-no\-clean\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPACKAGES\fR] 
+\fBremove\fR [\fB\-y\fR|\fB\-\-yes\fR] [\fB\-f\fR|\fB\-\-fix\-broken\fR] [\fB\-n\fR|\fB\-\-no\-fix\-dpkg\-status\fR] [\fB\-\-force\-unsafe\-io\fR] [\fB\-\-force\-yes\fR] [\fB\-\-force\-confnew\fR] [\fB\-\-no\-autoremove\fR] [\fB\-\-remove\-config\fR] [\fB\-\-no\-clean\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPACKAGES\fR] 
 .SH DESCRIPTION
 删除软件包
 .SH OPTIONS
@@ -23,8 +23,8 @@ Print help
 \fB\-f\fR, \fB\-\-fix\-broken\fR
 解决系统中的依赖问题
 .TP
-\fB\-\-fix\-dpkg\-status\fR
-修复 dpkg 的 "损坏 (broken)" 状态
+\fB\-n\fR, \fB\-\-no\-fix\-dpkg\-status\fR
+不要修复 dpkg 的 "损坏 (broken)" 状态
 .TP
 \fB\-\-force\-unsafe\-io\fR
 执行软件包更改时不开启 fsync(2)（数据不会定期落盘，非常危险但操作更快）

@@ -4,7 +4,7 @@
 .SH NAME
 remove \- 移除軟體套件
 .SH SYNOPSIS
-\fBremove\fR [\fB\-y\fR|\fB\-\-yes\fR] [\fB\-f\fR|\fB\-\-fix\-broken\fR] [\fB\-\-fix\-dpkg\-status\fR] [\fB\-\-force\-unsafe\-io\fR] [\fB\-\-force\-yes\fR] [\fB\-\-force\-confnew\fR] [\fB\-\-no\-autoremove\fR] [\fB\-\-remove\-config\fR] [\fB\-\-no\-clean\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPACKAGES\fR] 
+\fBremove\fR [\fB\-y\fR|\fB\-\-yes\fR] [\fB\-f\fR|\fB\-\-fix\-broken\fR] [\fB\-n\fR|\fB\-\-no\-fix\-dpkg\-status\fR] [\fB\-\-force\-unsafe\-io\fR] [\fB\-\-force\-yes\fR] [\fB\-\-force\-confnew\fR] [\fB\-\-no\-autoremove\fR] [\fB\-\-remove\-config\fR] [\fB\-\-no\-clean\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPACKAGES\fR] 
 .SH DESCRIPTION
 移除軟體套件
 .SH OPTIONS
@@ -23,8 +23,8 @@ Print help
 \fB\-f\fR, \fB\-\-fix\-broken\fR
 解決系統中的依賴問題
 .TP
-\fB\-\-fix\-dpkg\-status\fR
-修復 dpkg 的「損壞 (broken)」狀態
+\fB\-n\fR, \fB\-\-no\-fix\-dpkg\-status\fR
+不要修復 dpkg 的「損壞 (broken)」狀態
 .TP
 \fB\-\-force\-unsafe\-io\fR
 執行軟體套件變更時不啟用 fsync(2)（資料不會及時同步到存儲設備，非常危險但操作更快）

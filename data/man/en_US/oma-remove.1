@@ -4,7 +4,7 @@
 .SH NAME
 remove \- Remove package(s)
 .SH SYNOPSIS
-\fBremove\fR [\fB\-y\fR|\fB\-\-yes\fR] [\fB\-f\fR|\fB\-\-fix\-broken\fR] [\fB\-\-fix\-dpkg\-status\fR] [\fB\-\-force\-unsafe\-io\fR] [\fB\-\-force\-yes\fR] [\fB\-\-force\-confnew\fR] [\fB\-\-no\-autoremove\fR] [\fB\-\-remove\-config\fR] [\fB\-\-no\-clean\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPACKAGES\fR] 
+\fBremove\fR [\fB\-y\fR|\fB\-\-yes\fR] [\fB\-f\fR|\fB\-\-fix\-broken\fR] [\fB\-n\fR|\fB\-\-no\-fix\-dpkg\-status\fR] [\fB\-\-force\-unsafe\-io\fR] [\fB\-\-force\-yes\fR] [\fB\-\-force\-confnew\fR] [\fB\-\-no\-autoremove\fR] [\fB\-\-remove\-config\fR] [\fB\-\-no\-clean\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPACKAGES\fR] 
 .SH DESCRIPTION
 Remove package(s)
 .SH OPTIONS
@@ -23,8 +23,8 @@ Bypass confirmation prompts
 \fB\-f\fR, \fB\-\-fix\-broken\fR
 Resolve broken dependency(ies) in the system
 .TP
-\fB\-\-fix\-dpkg\-status\fR
-Fix "broken" dpkg status
+\fB\-n\fR, \fB\-\-no\-fix\-dpkg\-status\fR
+Do not fix "broken" dpkg status
 .TP
 \fB\-\-force\-unsafe\-io\fR
 Perform package changes without fsync(2) (no periodic data sync to the storage device, DANGEROUS but fast)
