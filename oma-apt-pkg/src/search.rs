@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::apt_sources::SourceLookup;
 use crate::internal::cache::CacheFile;
-use crate::{AptConfig, AptState, Arch};
+use crate::{AptConfig, AptState, Arch, Source};
 
 #[cfg(feature = "search-indicium")]
 pub use indicium::simple::SearchType;
@@ -278,7 +278,7 @@ impl IndiciumSearch {
             let installed = package.installed_version();
             let status = search_status(installed, candidate.version());
             let candidate_version = candidate.version().unwrap_or_default();
-            let has_dbg = state.group(&format!("{name}-dbg")).is_some();
+            let has_dbg = has_repository_dbg(state, name);
             seen.insert(name);
 
             // Candidate- and state-derived fields (description, Provides,
@@ -335,12 +335,26 @@ fn build_search_entries(state: &AptState) -> Vec<SearchEntry> {
             continue;
         };
         let package = group.installed_package().unwrap_or(preferred);
-        let has_dbg = state.group(&format!("{name}-dbg")).is_some();
+        let has_dbg = has_repository_dbg(state, name);
         if let Some(entry) = search_entry(name, &package, has_dbg) {
             entries.push(entry);
         }
     }
     entries
+}
+
+/// Whether `name-dbg` has a version from a configured repository. A debug
+/// package that is only in the dpkg status file is installed but no longer
+/// installable, so it must not advertise debug symbols.
+fn has_repository_dbg(state: &AptState, name: &str) -> bool {
+    state.group(&format!("{name}-dbg")).is_some_and(|group| {
+        group.packages().any(|package| {
+            package
+                .versions()
+                .iter()
+                .any(|version| version.sources.iter().any(Source::is_repository))
+        })
+    })
 }
 
 fn search_status(installed: Option<&str>, candidate: Option<&str>) -> PackageStatus {
@@ -618,6 +632,87 @@ fn sort_and_promote(results: &mut [SearchResult]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn state_with_packages(packages: &str, status: &str) -> (tempfile::TempDir, AptState) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let etc = root.join("etc/apt");
+        let sourceparts = etc.join("sources.list.d");
+        let lists = root.join("lists");
+        fs::create_dir_all(&sourceparts).unwrap();
+        fs::create_dir_all(&lists).unwrap();
+        fs::write(
+            sourceparts.join("test.sources"),
+            "Types: deb\n\
+             URIs: file:/repo\n\
+             Suites: stable\n\
+             Components: main\n\
+             Architectures: amd64\n\
+             Signed-By: /dev/null\n",
+        )
+        .unwrap();
+
+        let mut cfg = AptConfig::new();
+        cfg.init_defaults().unwrap();
+        cfg.set("APT::Architecture", "amd64");
+        cfg.set("Dir::State::lists", &lists.to_string_lossy());
+        cfg.set(
+            "Dir::Cache::oma-aptdb",
+            &root.join("cache/state.bincode").to_string_lossy(),
+        );
+        cfg.set("Dir::State::status", &root.join("status").to_string_lossy());
+        cfg.set(
+            "Dir::Etc::sourcelist",
+            &etc.join("sources.list").to_string_lossy(),
+        );
+        cfg.set("Dir::Etc::sourceparts", &sourceparts.to_string_lossy());
+
+        let lookup = SourceLookup::build(&cfg);
+        let archs = cfg.architectures();
+        let filename = lookup
+            .index_files(&cfg, &archs)
+            .into_iter()
+            .find(|(_, source)| source.suite == "stable" && source.arch.as_deref() == Some("amd64"))
+            .expect("stable/amd64 Packages index")
+            .0;
+        fs::write(lists.join(filename), packages).unwrap();
+        fs::write(root.join("status"), status).unwrap();
+
+        (dir, AptState::load(&cfg).unwrap())
+    }
+
+    #[test]
+    fn debug_symbols_require_a_repository_package() {
+        let (_dir, state) = state_with_packages(
+            "Package: foo\nVersion: 1\nArchitecture: amd64\nDescription: foo\n\n",
+            "Package: foo-dbg\nVersion: 1\nArchitecture: amd64\nStatus: install ok installed\n\n",
+        );
+
+        let entries = build_search_entries(&state);
+        let foo = entries.iter().find(|entry| entry.name == "foo").unwrap();
+        assert!(!foo.has_dbg);
+    }
+
+    #[cfg(feature = "search-indicium")]
+    #[test]
+    fn refresh_rebuilds_when_debug_availability_changes() {
+        let (_with_dbg_dir, with_dbg) = state_with_packages(
+            "Package: foo\nVersion: 1\nArchitecture: amd64\nDescription: foo\n\n\
+Package: foo-dbg\nVersion: 1\nArchitecture: amd64\nDescription: debug\n\n",
+            "Package: foo\nVersion: 1\nArchitecture: amd64\nStatus: install ok installed\n\n",
+        );
+        let (_without_dbg_dir, without_dbg) = state_with_packages(
+            "Package: foo\nVersion: 1\nArchitecture: amd64\nDescription: foo\n\n",
+            "Package: foo\nVersion: 1\nArchitecture: amd64\nStatus: install ok installed\n\n\
+Package: foo-dbg\nVersion: 1\nArchitecture: amd64\nStatus: install ok installed\n\n",
+        );
+
+        let mut search = IndiciumSearch::new(&with_dbg, SearchType::Live, |_| {});
+        assert!(search.pkg_map["foo"].has_dbg);
+
+        search.refresh_from(&without_dbg);
+        assert!(!search.pkg_map["foo"].has_dbg);
+    }
 
     #[test]
     fn test_is_upgradable_newer_candidate() {
