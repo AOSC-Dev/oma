@@ -271,13 +271,6 @@ impl OmaConfig {
         if !crate::root::is_root() {
             let cache_dir = dirs::cache_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
             cfg.set(
-                "Dir::Cache::oma-aptdb",
-                &cache_dir
-                    .join("oma")
-                    .join("oma-aptdb.bincode")
-                    .to_string_lossy(),
-            );
-            cfg.set(
                 "Dir::Cache::oma-aptstate",
                 &cache_dir
                     .join("oma")

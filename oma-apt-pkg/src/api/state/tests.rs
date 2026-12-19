@@ -1,5 +1,5 @@
 use super::*;
-use crate::api::{PackageResolver, SourceKind};
+use crate::{PackageResolver, SourceKind};
 use std::io::Write;
 
 fn control(name: &str, version: &str, arch: &str, description: &str) -> Control {
