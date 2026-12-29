@@ -260,7 +260,7 @@ impl<'a> PkgSizeAnalyzer<'a> {
 fn render_tips(f: &mut Frame<'_>, main_layout: &Rc<[Rect]>) {
     match WRITER.get_length() {
         0..=62 => {}
-        63..=153 => {
+        63..=99 => {
             f.render_widget(
                 Paragraph::new(Line::from(vec![
                     Span::raw("Quicknav: "),
@@ -275,7 +275,7 @@ fn render_tips(f: &mut Frame<'_>, main_layout: &Rc<[Rect]>) {
                 main_layout[2],
             );
         }
-        154.. => {
+        100.. => {
             f.render_widget(
                 Paragraph::new(Line::from(vec![
                     Span::styled("TAB", Style::new().blue()),
