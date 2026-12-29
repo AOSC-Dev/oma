@@ -452,22 +452,16 @@ impl From<OmaContentsError> for OutputError {
     fn from(value: OmaContentsError) -> Self {
         match value {
             OmaContentsError::ContentsNotExist => fl!("contents-does-not-exist").into(),
-            OmaContentsError::ExecuteRgFailed(e) => {
-                Self::with_source(fl!("execute-ripgrep-failed"), e)
-            }
+            OmaContentsError::GrepBuilderError(_) => value.to_string().into(),
             OmaContentsError::ContentsEntryMissingPathList(s) => {
                 fl!("contents-entry-missing-path-list", entry = s).into()
             }
             OmaContentsError::CnfWrongArgument => value.to_string().into(),
-            OmaContentsError::RgWithError => fl!("rg-non-zero").into(),
             OmaContentsError::FailedToOperateDirOrFile(path, e) => {
                 Self::with_source(fl!("failed-to-operate-path", p = path), e)
             }
             OmaContentsError::FailedToGetFileMetadata(path, e) => {
                 Self::with_source(fl!("failed-to-read-file-metadata", p = path), e)
-            }
-            OmaContentsError::FailedToWaitExit(e) => {
-                Self::with_source(fl!("failed-to-get-rg-process-info"), e)
             }
             OmaContentsError::LzzzErr(e) => {
                 Self::with_source(fl!("failed-to-decompress-contents"), e)

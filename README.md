@@ -47,10 +47,6 @@ To build oma, ensure the following dependencies are installed:
 - [Rustc](https://www.rust-lang.org/) and [Cargo](https://crates.io/)
 - [pkg-config](https://www.freedesktop.org/wiki/Software/pkg-config/) or [pkgconf](http://pkgconf.org/)
 
-During runtime, oma requires or recommends the following:
-
-- [ripgrep](https://github.com/BurntSushi/ripgrep) (optional, accelerates `oma provides`, `oma files`, and `oma command-not-found`)
-
 #### Build Procedure (Ubuntu/Debian)
 
 1. Clone the repository:

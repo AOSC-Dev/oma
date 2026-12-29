@@ -1,18 +1,21 @@
 use std::{
     fs,
-    io::{BufRead, BufReader, Read, Seek},
+    io::{BufReader, Read, Seek},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{
-        Arc,
-        mpsc::{self, Sender},
+        atomic::{AtomicBool, Ordering},
+        mpsc,
     },
-    thread,
 };
 
+#[cfg(test)]
+use std::sync::Mutex;
+
 use flate2::bufread::GzDecoder;
+use grep_matcher::LineTerminator;
+use grep_regex::RegexMatcherBuilder;
+use grep_searcher::{BinaryDetection, SearcherBuilder, Sink, SinkError, SinkMatch};
 use lzzzz::lz4f::BufReadDecompressor;
-use memchr::memmem;
 use oma_logger::{debug, trace};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use zstd::Decoder;
@@ -43,7 +46,6 @@ pub enum Mode {
     BinFiles,
 }
 
-const BIN_PREFIX: &str = "usr/bin";
 #[cfg(not(feature = "aosc"))]
 const BIN_PREFIX_WITH_PREFIX: &str = "/usr/bin";
 
@@ -87,17 +89,22 @@ impl Mode {
     }
 }
 
-/// Automatically selects a search method based on whether or not the `rg` binary is available.
+/// Search Contents files with ripgrep's `grep` crates.
 ///
-/// If the `rg` binary exists, oma calls `rg` for string search,
-/// otherwise, an internal string search method is used.
+/// This searches all matching uncompressed and compressed Contents files in
+/// parallel. The results are delivered to `cb` as `(package, file)` pairs.
+///
+/// The matcher is explicitly built in line mode with `\n` as the line
+/// terminator. This keeps the fast line searcher and literal prefilter in
+/// `grep-searcher` enabled; without both settings `^` and `$` compile to
+/// haystack anchors and every line is matched with the slow path.
 ///
 /// # Arguments
 ///
 /// * `dir` - Path reference that specifies the directory to search in.
 /// * `mode` - `Mode` enum that specifies the type of search operation to perform.
-/// * `query` - `String` that contains the search query.
-/// * `cb` - Mutable callback function that takes the tuple of two strings (the matched line and the matched part) as its argument.
+/// * `input` - Query string to search for.
+/// * `cb` - Callback function that takes the tuple of two strings (the matched line and the matched part) as its argument.
 ///
 /// # Returns
 ///
@@ -106,42 +113,13 @@ pub fn search(
     dir: impl AsRef<Path>,
     mode: Mode,
     input: &str,
-    cb: impl FnMut((String, String)) + std::marker::Send + Sync,
-) -> Result<(), OmaContentsError> {
-    if which::which("rg").is_ok() {
-        ripgrep_search(dir, mode, input, cb)?;
-    } else {
-        pure_search(dir, mode, input, cb)?;
-    };
-
-    Ok(())
-}
-
-/// Perform a search using ripgrep
-///
-/// This function performs a search using the `ripgrep` command-line tool based on the specified mode and query.
-/// It processes the search results and invokes a callback function for each match found.
-///
-/// # Arguments
-///
-/// * `dir` - Path reference that specifies the directory to search in.
-/// * `mode` - `Mode` enum that specifies the type of search operation to perform.
-/// * `query` - `String` that contains the search query.
-/// * `cb` - Mutable callback function that takes the tuple of two strings (the matched line and the matched part) as its argument.
-///
-/// # Returns
-///
-/// Returns a `Result` - `Ok(())` if the search is successful, `OmaContentsError` if not.
-pub fn ripgrep_search(
-    dir: impl AsRef<Path>,
-    mode: Mode,
-    query: &str,
     mut cb: impl FnMut((String, String)),
 ) -> Result<(), OmaContentsError> {
-    let query = regex::escape(query);
+    let paths = mode.paths(dir.as_ref())?;
+    let query = regex::escape(input);
     let query = strip_path_prefix(&query);
 
-    let (regex, is_list) = match mode {
+    let (pattern, is_list) = match mode {
         Mode::Provides | Mode::ProvidesSrc | Mode::BinProvides => {
             (format!(r"^(.*?{query}(?:.*[^\s])?)\s+(\S+)\s*$"), false)
         }
@@ -151,122 +129,129 @@ pub fn ripgrep_search(
         ),
     };
 
-    let mut cmd = Command::new("rg")
-        .arg("-N")
-        .arg("-I")
-        .args(mode.paths(dir.as_ref())?)
-        .arg("--search-zip")
-        .arg("-e")
-        .arg(regex)
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(OmaContentsError::ExecuteRgFailed)?;
+    let matcher = RegexMatcherBuilder::new()
+        .multi_line(true)
+        .case_insensitive(false)
+        .line_terminator(Some(b'\n'))
+        .build(&pattern)?;
 
-    let stdout = cmd
-        .stdout
-        .as_mut()
-        .expect("Unexpected error: can not get stdout, maybe you environment is broken?");
+    let (tx, rx) = mpsc::sync_channel(1024);
+    let has_result = AtomicBool::new(false);
 
-    let mut stdout_reader = BufReader::new(stdout);
+    std::thread::scope(|scope| -> Result<(), OmaContentsError> {
+        let has_result = &has_result;
+        let worker = scope.spawn(move || {
+            let result = paths.par_iter().try_for_each(|path| {
+                search_contents(path, &matcher, mode, query, is_list, has_result, &tx)
+            });
+            drop(tx);
+            result
+        });
 
-    let mut has_result = false;
-
-    let mut buffer = String::new();
-
-    #[cfg(not(feature = "aosc"))]
-    let is_bin = match mode {
-        Mode::BinProvides | Mode::BinFiles => |file: &str| {
-            return !file.starts_with(BIN_PREFIX_WITH_PREFIX);
-        },
-        _ => |_: &str| false,
-    };
-
-    while stdout_reader.read_line(&mut buffer).is_ok_and(|x| x > 0) {
-        let lines = rg_filter_line(&buffer, is_list, query)?;
-        for i in lines {
-            #[cfg(not(feature = "aosc"))]
-            if is_bin(&i.1) {
-                buffer.clear();
-                continue;
-            }
-            has_result = true;
-            cb(i);
+        for item in rx {
+            cb(item);
         }
-        buffer.clear();
-    }
 
-    if !has_result {
+        worker
+            .join()
+            .expect("contents search worker thread panicked")
+    })?;
+
+    if !has_result.load(Ordering::Relaxed) {
         return Err(OmaContentsError::NoResult);
-    }
-
-    if !cmd
-        .wait()
-        .map_err(OmaContentsError::FailedToWaitExit)?
-        .success()
-    {
-        return Err(OmaContentsError::RgWithError);
     }
 
     Ok(())
 }
 
-fn strip_path_prefix(query: &str) -> &str {
-    if Path::new(query).is_absolute() {
-        query.strip_prefix('/').unwrap_or(query)
-    } else {
-        query
-    }
-}
-/// Perform a pure search
-///
-/// This function performs a search directly on the file contents.
-///
-/// # Arguments
-///
-/// * `path` - Path reference that specifies the directory to search in.
-/// * `mode` - `Mode` enum that specifies the type of search operation to perform.
-/// * `query` - `String` that contains the search query.
-/// * `cb` - Mutable callback function that takes the tuple of two strings (the matched line and the matched part) as its argument. The callback must implement `Sync` and `Send` traits.
-///
-/// # Returns
-///
-/// Returns a `Result` - `Ok(())` if the search is successful, `OmaContentsError` if not.
-pub fn pure_search(
-    path: impl AsRef<Path>,
-    mode: Mode,
-    query: &str,
-    mut cb: impl FnMut((String, String)) + Sync + Send,
-) -> Result<(), OmaContentsError> {
-    let paths = mode.paths(path.as_ref())?;
-    let query = strip_path_prefix(query);
-    let query = Arc::from(query);
-
-    let (tx, rx) = mpsc::channel();
-
-    let worker = thread::spawn(move || {
-        paths
-            .par_iter()
-            .map(move |path| pure_search_contents_from_path(path, &query, mode, &tx))
-            .collect::<Result<(), OmaContentsError>>()
-    });
-
-    loop {
-        if let Ok(v) = rx.try_recv() {
-            cb(v)
-        }
-
-        if worker.is_finished() {
-            return worker.join().unwrap();
-        }
-    }
-}
-
-fn pure_search_contents_from_path(
+fn search_contents(
     path: &Path,
-    query: &str,
+    matcher: &grep_regex::RegexMatcher,
     mode: Mode,
-    tx: &Sender<(String, String)>,
+    query: &str,
+    is_list: bool,
+    has_result: &AtomicBool,
+    tx: &mpsc::SyncSender<(String, String)>,
 ) -> Result<(), OmaContentsError> {
+    let reader = open_contents_reader(path)?;
+
+    let mut searcher = SearcherBuilder::new()
+        .line_terminator(LineTerminator::byte(b'\n'))
+        .line_number(false)
+        .binary_detection(BinaryDetection::quit(b'\x00'))
+        .build();
+
+    #[cfg(not(feature = "aosc"))]
+    let only_bin = matches!(mode, Mode::BinProvides | Mode::BinFiles);
+    #[cfg(feature = "aosc")]
+    let _ = mode;
+
+    let sink = ContentsSink {
+        tx,
+        query,
+        is_list,
+        has_result,
+        #[cfg(not(feature = "aosc"))]
+        only_bin,
+    };
+
+    searcher
+        .search_reader(matcher, reader, sink)
+        .map_err(|e| match e {
+            OmaContentsError::FailedToOperateDirOrFile(_, e) => {
+                OmaContentsError::FailedToOperateDirOrFile(path.display().to_string(), e)
+            }
+            e => e,
+        })
+}
+
+struct ContentsSink<'a> {
+    tx: &'a mpsc::SyncSender<(String, String)>,
+    query: &'a str,
+    is_list: bool,
+    has_result: &'a AtomicBool,
+    #[cfg(not(feature = "aosc"))]
+    only_bin: bool,
+}
+
+impl Sink for ContentsSink<'_> {
+    type Error = OmaContentsError;
+
+    fn matched(
+        &mut self,
+        _searcher: &grep_searcher::Searcher,
+        mat: &SinkMatch<'_>,
+    ) -> Result<bool, Self::Error> {
+        let line = std::str::from_utf8(mat.bytes())
+            .map_err(|e| OmaContentsError::InvalidContents(e.to_string()))?;
+
+        for item in rg_filter_line(line, self.is_list, self.query)? {
+            #[cfg(not(feature = "aosc"))]
+            if self.only_bin && !item.1.starts_with(BIN_PREFIX_WITH_PREFIX) {
+                continue;
+            }
+
+            self.tx.send(item).map_err(|_| {
+                OmaContentsError::InvalidContents("search result receiver closed".to_string())
+            })?;
+            self.has_result.store(true, Ordering::Relaxed);
+        }
+
+        Ok(true)
+    }
+}
+
+impl SinkError for OmaContentsError {
+    fn error_message<T: std::fmt::Display>(message: T) -> Self {
+        OmaContentsError::InvalidContents(message.to_string())
+    }
+
+    fn error_io(err: std::io::Error) -> Self {
+        OmaContentsError::FailedToOperateDirOrFile(String::new(), err)
+    }
+}
+
+fn open_contents_reader(path: &Path) -> Result<BufReader<Box<dyn Read>>, OmaContentsError> {
     let mut f = fs::File::open(path)
         .map_err(|e| OmaContentsError::FailedToOperateDirOrFile(path.display().to_string(), e))?;
 
@@ -279,44 +264,36 @@ fn pure_search_contents_from_path(
 
     let ext = path.extension().and_then(|x| x.to_str());
 
-    let contents_reader: &mut dyn Read = match ext {
+    let reader: Box<dyn Read> = match ext {
         Some("zst") => {
             check_file_magic_4bytes(buf, path, ZSTD_MAGIC)?;
             // https://github.com/gyscos/zstd-rs/issues/281
-            &mut Decoder::new(BufReader::new(f)).unwrap()
+            Box::new(Decoder::new(BufReader::new(f)).map_err(|e| {
+                OmaContentsError::FailedToOperateDirOrFile(path.display().to_string(), e)
+            })?)
         }
         Some("lz4") => {
             check_file_magic_4bytes(buf, path, LZ4_MAGIC)?;
-            &mut BufReadDecompressor::new(BufReader::new(f))?
+            Box::new(BufReadDecompressor::new(BufReader::new(f))?)
         }
         Some("gz") => {
             if buf[..2] != *GZIP_MAGIC {
                 return Err(OmaContentsError::IllegalFile(path.display().to_string()));
             }
-            &mut GzDecoder::new(BufReader::new(f))
+            Box::new(GzDecoder::new(BufReader::new(f)))
         }
-        _ => &mut BufReader::new(f),
+        _ => Box::new(f),
     };
 
-    let reader = BufReader::new(contents_reader);
+    Ok(BufReader::new(reader))
+}
 
-    let can_next = match mode {
-        Mode::Provides | Mode::ProvidesSrc => |_pkg: &str, file: &str, query: &str| {
-            memmem::find(file.as_bytes(), query.as_bytes()).is_some()
-        },
-        Mode::Files | Mode::FilesSrc => |pkg: &str, _file: &str, query: &str| pkg == query,
-        Mode::BinProvides => |_pkg: &str, file: &str, query: &str| {
-            memmem::find(file.as_bytes(), query.as_bytes()).is_some()
-                && file.starts_with(BIN_PREFIX)
-        },
-        Mode::BinFiles => {
-            |pkg: &str, file: &str, query: &str| pkg == query && file.starts_with(BIN_PREFIX)
-        }
-    };
-
-    pure_search_foreach_result(can_next, reader, query, tx)?;
-
-    Ok(())
+fn strip_path_prefix(query: &str) -> &str {
+    if Path::new(query).is_absolute() {
+        query.strip_prefix('/').unwrap_or(query)
+    } else {
+        query
+    }
 }
 
 #[inline]
@@ -327,32 +304,6 @@ fn check_file_magic_4bytes(
 ) -> Result<(), OmaContentsError> {
     if buf != magic {
         return Err(OmaContentsError::IllegalFile(path.display().to_string()));
-    }
-
-    Ok(())
-}
-
-fn pure_search_foreach_result(
-    next: impl Fn(&str, &str, &str) -> bool,
-    mut reader: BufReader<&mut dyn Read>,
-    query: &str,
-    tx: &Sender<(String, String)>,
-) -> Result<(), OmaContentsError> {
-    let mut buffer = String::new();
-
-    while reader.read_line(&mut buffer).is_ok_and(|x| x > 0) {
-        let (file, pkgs) = parse_contents_single_line(&buffer)?;
-
-        for pkg in pkgs {
-            if let Some(pkg) = pkg_name(pkg)
-                && next(pkg, file, query)
-            {
-                let line = (pkg.to_string(), prefix(file));
-                tx.send(line).unwrap();
-            }
-        }
-
-        buffer.clear();
     }
 
     Ok(())
@@ -425,4 +376,77 @@ fn test_rg_filter_line() {
             "/usr/bin/yakuake".to_string()
         )]
     );
+}
+
+#[cfg(test)]
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("oma-contents-{}-{}", std::process::id(), name));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[cfg(test)]
+fn assert_files_search(contents: &str, file_name: &str) {
+    let dir = temp_dir(file_name);
+    fs::write(dir.join(file_name), contents).unwrap();
+
+    let results = Mutex::new(Vec::new());
+    search(&dir, Mode::Files, "apt", |line| {
+        results.lock().unwrap().push(line)
+    })
+    .unwrap();
+
+    let mut results = results.into_inner().unwrap();
+    results.sort();
+
+    assert_eq!(
+        results,
+        vec![
+            ("apt".to_string(), "/usr/bin/apt".to_string()),
+            ("apt".to_string(), "/usr/bin/apt-get".to_string()),
+        ]
+    );
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn test_search_files() {
+    assert_files_search(
+        "usr/bin/apt   admin/apt\nusr/bin/apt-get   admin/apt\netc/foo   misc/foo\n",
+        "mirror_Contents-amd64",
+    );
+}
+
+#[test]
+fn test_search_compressed_files() {
+    let contents = "usr/bin/apt   admin/apt\nusr/bin/apt-get   admin/apt\netc/foo   misc/foo\n";
+    let compressed = zstd::encode_all(contents.as_bytes(), 0).unwrap();
+    let path = std::env::temp_dir().join(format!(
+        "oma-contents-{}-mirror_Contents-amd64.zst",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).unwrap();
+    fs::write(path.join("mirror_Contents-amd64.zst"), compressed).unwrap();
+
+    let results = Mutex::new(Vec::new());
+    search(&path, Mode::Files, "apt", |line| {
+        results.lock().unwrap().push(line)
+    })
+    .unwrap();
+
+    let mut results = results.into_inner().unwrap();
+    results.sort();
+
+    assert_eq!(
+        results,
+        vec![
+            ("apt".to_string(), "/usr/bin/apt".to_string()),
+            ("apt".to_string(), "/usr/bin/apt-get".to_string()),
+        ]
+    );
+
+    fs::remove_dir_all(&path).unwrap();
 }
