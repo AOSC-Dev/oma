@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use oma_contents::searcher::{Mode, pure_search};
+use oma_contents::searcher::{Mode, search};
 
 /// Termux prefix captured at build time.
 const PREFIX: Option<&str> = match option_env!("TERMUX__PREFIX") {
@@ -18,7 +18,7 @@ fn prefix_path(path: &'static str) -> PathBuf {
 
 fn main() {
     let lists = prefix_path("/var/lib/apt/lists");
-    pure_search(lists.as_path(), Mode::Files, "apt", |(pkg, file)| {
+    search(lists.as_path(), Mode::Files, "apt", |(pkg, file)| {
         println!("{pkg}: {file}")
     })
     .unwrap();
