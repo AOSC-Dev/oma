@@ -4,6 +4,7 @@
 //! zero-copy deserialization.
 
 use std::fs;
+use std::io::{self, Write};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -15,8 +16,9 @@ use crate::apt_sources::SourceLookup;
 /// starts at a 16-byte offset so it is 8-byte aligned (mapping bases and
 /// freshly allocated buffers are page/8-aligned).
 pub(crate) const CACHE_HEADER_LEN: usize = 16;
-// Bump when the generated index set or the archived cache layout changes.
-pub(crate) const CACHE_VERSION: u32 = 2;
+// Bump when the generated index set or the archived cache layout changes:
+// `3` keeps package groups and architectures in insertion order.
+pub(crate) const CACHE_VERSION: u32 = 3;
 
 /// Whether `bytes` begins with a valid header for `magic` (magic + current
 /// version).
@@ -147,6 +149,30 @@ fn mtime_secs(meta: &fs::Metadata) -> Option<i64> {
         .duration_since(UNIX_EPOCH)
         .ok()
         .map(|d| d.as_secs() as i64)
+}
+
+/// Write `bytes` to `path` through a uniquely named temporary file in the
+/// same directory, then rename it into place. `NamedTempFile` creates the
+/// file with `O_EXCL`, so concurrent writers cannot truncate each other, and
+/// the rename means a crash never leaves a half-written cache behind.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    fs::create_dir_all(parent)?;
+
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o644))?;
+    }
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -383,6 +409,36 @@ mod tests {
         assert!(header_ok(&buf, b"TESTMAG\x00"));
         assert!(!header_ok(&buf, b"WRONGMG\x00"));
         assert!(!header_ok(&buf[..8], b"TESTMAG\x00"));
+    }
+
+    #[test]
+    fn write_atomic_replaces_the_target_and_leaves_no_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("cache.bin");
+
+        write_atomic(&target, b"first").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"first");
+        write_atomic(&target, b"second").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"second");
+
+        let entries: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, vec![std::ffi::OsString::from("cache.bin")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_atomic_keeps_the_cache_readable() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("cache.bin");
+        write_atomic(&target, b"cache").unwrap();
+
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
     }
 
     #[test]

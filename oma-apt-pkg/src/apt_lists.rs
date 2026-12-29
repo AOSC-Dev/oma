@@ -62,6 +62,33 @@ pub struct PackageEntry {
 }
 
 impl PackageEntry {
+    /// Whether two package records describe the same package content.
+    ///
+    /// Fields that only say where the record was read from (`Filename`,
+    /// `Size`, `SHA256`, `Description-md5`) are ignored, so an index record,
+    /// a status record and a local `.deb` control record for the same version
+    /// can be recognised as the same version.
+    pub(crate) fn same_version_content(&self, other: &Self) -> bool {
+        self.package == other.package
+            && self.version == other.version
+            && self.architecture == other.architecture
+            && self.description == other.description
+            && self.maintainer == other.maintainer
+            && self.installed_size == other.installed_size
+            && self.depends == other.depends
+            && self.pre_depends == other.pre_depends
+            && self.recommends == other.recommends
+            && self.suggests == other.suggests
+            && self.breaks == other.breaks
+            && self.conflicts == other.conflicts
+            && self.replaces == other.replaces
+            && self.provides == other.provides
+            && self.section == other.section
+            && self.priority == other.priority
+            && self.homepage == other.homepage
+            && self.multi_arch == other.multi_arch
+    }
+
     /// Whether this package is currently installed on the system.
     pub fn is_installed(&self, dpkg: &DpkgState) -> bool {
         dpkg.is_installed(&self.package)
@@ -112,12 +139,28 @@ pub struct PackagesFile {
 /// Consumers — download URLs, the `APT-Sources` display, branch matching —
 /// read these fields directly; no `sources.list` re-resolution is needed
 /// after the database is built.
+/// What kind of source an [`IndexSource`] describes.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
+)]
+pub enum SourceKind {
+    /// A configured repository index (`Packages`).
+    Repository,
+    /// A local `.deb` inserted with `oma show ./foo.deb`.
+    LocalDeb,
+    /// The live dpkg status file.
+    DpkgStatus,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(
     feature = "apt-lists",
     derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)
 )]
 pub struct IndexSource {
+    /// What produced this entry. Never infer this from `suite`: a repository
+    /// may legitimately use `local-deb` as its suite name.
+    pub kind: SourceKind,
     /// Canonical base URL from `sources.list` (e.g.
     /// `https://mirrors.example.com/debian`). For a local `.deb` this is
     /// its `file:` URI.
@@ -141,6 +184,7 @@ impl IndexSource {
     /// architecture recorded in the source.
     pub fn dpkg_status(path: impl Into<String>) -> Self {
         Self {
+            kind: SourceKind::DpkgStatus,
             base_url: path.into(),
             suite: String::new(),
             component: None,
@@ -151,7 +195,17 @@ impl IndexSource {
     /// Whether this source is the dpkg status file (see
     /// [`Self::dpkg_status`]).
     pub fn is_dpkg_status(&self) -> bool {
-        self.suite.is_empty()
+        matches!(self.kind, SourceKind::DpkgStatus)
+    }
+
+    /// Whether this source is a local `.deb` rather than an index.
+    pub fn is_local_deb(&self) -> bool {
+        matches!(self.kind, SourceKind::LocalDeb)
+    }
+
+    /// Whether this source is a configured repository index.
+    pub fn is_repository(&self) -> bool {
+        matches!(self.kind, SourceKind::Repository)
     }
 }
 
