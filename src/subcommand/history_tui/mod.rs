@@ -248,7 +248,9 @@ impl<'a> HistorySelectTui<'a> {
                         Span::raw("/"),
                         Span::raw(fl!("downgrade")).style(Color::Yellow).bold(),
                         Span::raw("/"),
-                        Span::raw(fl!("reinstall")).style(Color::LightMagenta).bold(),
+                        Span::raw(fl!("reinstall"))
+                            .style(Color::LightMagenta)
+                            .bold(),
                     ])
                     .borders(Borders::ALL),
             )
