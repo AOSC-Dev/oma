@@ -202,7 +202,7 @@ pub(crate) fn color_style(color: &Action) -> Style {
             Action::Purple => Style::new().magenta(),
             Action::Note => Style::new().yellow(),
             Action::Foreground => Style::new().cyan().bold(),
-            Action::UpgradeTips => Style::new().blue().bold(),
+            Action::UpgradeTips => Style::new().cyan().bold(),
             Action::Error => Style::new().red().bold(),
             Action::PendingBg => Style::new().bg(Color::Blue).bold(),
         },
