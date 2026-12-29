@@ -112,28 +112,26 @@ fn resolve_uses_apt_architecture_views() {
     add(&mut state, "baz", "1", "all");
 
     assert_eq!(
-        PackageQuery::new(&state)
-            .resolve(vec!["foo".into()])
-            .resolved[0]
+        PackageQuery::new(&state).query(vec!["foo".into()]).resolved[0]
             .key
             .arch
             .as_str(),
         "amd64"
     );
     for query in ["foo:native", "foo:any", "foo:all", "foo:amd64"] {
-        let resolution = PackageQuery::new(&state).resolve(vec![query.into()]);
+        let resolution = PackageQuery::new(&state).query(vec![query.into()]);
         assert_eq!(resolution.resolved[0].key.arch.as_str(), "amd64", "{query}");
     }
-    let foreign = PackageQuery::new(&state).resolve(vec!["foo:i386".into()]);
+    let foreign = PackageQuery::new(&state).query(vec!["foo:i386".into()]);
     assert_eq!(foreign.resolved[0].key.arch.as_str(), "i386");
 
     // `:all` is the `Architecture: all` variant of the native package, not
     // every version of it.
-    let all = PackageQuery::new(&state).resolve(vec!["foo:all".into()]);
+    let all = PackageQuery::new(&state).query(vec!["foo:all".into()]);
     assert_eq!(all.resolved[0].versions.len(), 1);
     assert_eq!(all.resolved[0].versions[0].arch().as_str(), "all");
     // A concrete architecture still accepts the `all` versions.
-    let native = PackageQuery::new(&state).resolve(vec!["foo:amd64".into()]);
+    let native = PackageQuery::new(&state).query(vec!["foo:amd64".into()]);
     assert!(
         native.resolved[0]
             .versions
@@ -143,24 +141,22 @@ fn resolve_uses_apt_architecture_views() {
 
     // A package only a foreign architecture has falls back for a plain
     // query, but `:native`/`:all` do not.
-    let fallback = PackageQuery::new(&state).resolve(vec!["bar".into()]);
+    let fallback = PackageQuery::new(&state).query(vec!["bar".into()]);
     assert_eq!(fallback.resolved[0].key.arch.as_str(), "i386");
     for query in ["bar:native", "bar:all"] {
         assert_eq!(
-            PackageQuery::new(&state)
-                .resolve(vec![query.into()])
-                .no_match,
+            PackageQuery::new(&state).query(vec![query.into()]).no_match,
             vec![query]
         );
     }
 
     // An `all`-only package belongs to the native package.
-    let all_only = PackageQuery::new(&state).resolve(vec!["baz".into()]);
+    let all_only = PackageQuery::new(&state).query(vec!["baz".into()]);
     assert_eq!(all_only.resolved[0].key.arch.as_str(), "amd64");
     assert_eq!(all_only.resolved[0].versions[0].arch().as_str(), "all");
     assert_eq!(
         PackageQuery::new(&state)
-            .resolve(vec!["baz:i386".into()])
+            .query(vec!["baz:i386".into()])
             .no_match,
         vec!["baz:i386"]
     );
@@ -176,11 +172,11 @@ fn version_and_branch_queries_filter_one_package() {
         source("amd64", "preview"),
     );
 
-    let exact = PackageQuery::new(&state).resolve(vec!["foo=1".into()]);
+    let exact = PackageQuery::new(&state).query(vec!["foo=1".into()]);
     assert_eq!(exact.resolved[0].versions.len(), 1);
     assert_eq!(exact.resolved[0].versions[0].version(), Some("1"));
 
-    let branch = PackageQuery::new(&state).resolve(vec!["foo/preview".into()]);
+    let branch = PackageQuery::new(&state).query(vec!["foo/preview".into()]);
     assert_eq!(branch.resolved[0].versions.len(), 1);
     assert_eq!(branch.resolved[0].versions[0].version(), Some("2"));
 }
@@ -213,12 +209,12 @@ Package: removed-tool\nVersion: 1\nArchitecture: amd64\nStatus: deinstall ok con
             .any(|version| version.sources.iter().any(Source::is_dpkg_status))
     );
 
-    let plain = PackageQuery::new(&state).resolve(vec!["vendor-tool".into()]);
+    let plain = PackageQuery::new(&state).query(vec!["vendor-tool".into()]);
     assert_eq!(plain.resolved[0].key.arch.as_str(), "amd64");
     assert!(state.is_installed(&plain.resolved[0].key));
     assert_eq!(
         PackageQuery::new(&state)
-            .resolve(vec!["vendor-tool:i386".into()])
+            .query(vec!["vendor-tool:i386".into()])
             .resolved[0]
             .key
             .arch
@@ -227,7 +223,7 @@ Package: removed-tool\nVersion: 1\nArchitecture: amd64\nStatus: deinstall ok con
     );
     // A status-only package records its architectures in package order too,
     // so `:any` resolves.
-    let any = PackageQuery::new(&state).resolve(vec!["vendor-tool:any".into()]);
+    let any = PackageQuery::new(&state).query(vec!["vendor-tool:any".into()]);
     assert_eq!(any.resolved[0].key.arch.as_str(), "amd64");
 
     // One search result per group: an installed foreign build still counts
@@ -245,7 +241,7 @@ Package: removed-tool\nVersion: 1\nArchitecture: amd64\nStatus: deinstall ok con
 
     assert_eq!(
         PackageQuery::new(&state)
-            .resolve(vec!["removed-tool".into()])
+            .query(vec!["removed-tool".into()])
             .no_match,
         vec!["removed-tool"]
     );
@@ -268,7 +264,7 @@ fn local_deb_resolves_only_its_own_version() {
     .unwrap();
     state.insert_deb(&path).unwrap();
 
-    let by_name = PackageQuery::new(&state).resolve(vec!["foo".into()]);
+    let by_name = PackageQuery::new(&state).query(vec!["foo".into()]);
     assert_eq!(by_name.resolved.len(), 1);
     assert!(
         by_name.resolved[0]
@@ -277,7 +273,7 @@ fn local_deb_resolves_only_its_own_version() {
             .all(|version| version.version() != Some("9") && !version.is_local_only())
     );
 
-    let resolution = PackageQuery::new(&state).resolve(vec![path.to_string_lossy().into_owned()]);
+    let resolution = PackageQuery::new(&state).query(vec![path.to_string_lossy().into_owned()]);
     assert_eq!(resolution.resolved.len(), 1);
     let versions = &resolution.resolved[0].versions;
     assert_eq!(versions.len(), 1, "only the .deb's version is selected");
@@ -376,8 +372,7 @@ fn local_deb_merges_with_mapped_index_version() {
     assert!(sources.iter().any(Source::is_repository));
     assert!(sources.iter().any(Source::is_local_deb));
 
-    let resolution =
-        PackageQuery::new(&state).resolve(vec![deb_path.to_string_lossy().into_owned()]);
+    let resolution = PackageQuery::new(&state).query(vec![deb_path.to_string_lossy().into_owned()]);
     assert_eq!(resolution.resolved.len(), 1);
     assert!(resolution.resolved[0].local);
 }
@@ -431,7 +426,7 @@ fn local_deb_keeps_its_control_when_the_repo_has_the_same_version() {
         "both records represent the same version identity"
     );
 
-    let resolution = PackageQuery::new(&state).resolve(vec![path.to_string_lossy().into_owned()]);
+    let resolution = PackageQuery::new(&state).query(vec![path.to_string_lossy().into_owned()]);
     let versions = &resolution.resolved[0].versions;
     assert_eq!(versions.len(), 1);
     assert_eq!(
@@ -443,7 +438,7 @@ fn local_deb_keeps_its_control_when_the_repo_has_the_same_version() {
     // Mixing a path with a name in one invocation: the name query must see
     // the repository record only, never the inserted local one.
     let mixed =
-        PackageQuery::new(&state).resolve(vec!["foo".into(), path.to_string_lossy().into_owned()]);
+        PackageQuery::new(&state).query(vec!["foo".into(), path.to_string_lossy().into_owned()]);
     assert_eq!(mixed.resolved.len(), 2);
     let repo = &mixed.resolved[0];
     assert_eq!(repo.versions.len(), 1);
@@ -489,12 +484,12 @@ fn identical_local_and_index_records_share_one_version() {
     assert_eq!(package.version_count(), 1);
 
     // A normal package query still sees the indexed version.
-    let by_name = PackageQuery::new(&state).resolve(vec!["foo".into()]);
+    let by_name = PackageQuery::new(&state).query(vec!["foo".into()]);
     assert_eq!(by_name.resolved.len(), 1);
     assert_eq!(by_name.resolved[0].versions[0].sources.len(), 2);
 
     // The path query finds the local file inside that shared record.
-    let by_path = PackageQuery::new(&state).resolve(vec![path.to_string_lossy().into_owned()]);
+    let by_path = PackageQuery::new(&state).query(vec![path.to_string_lossy().into_owned()]);
     assert_eq!(by_path.resolved.len(), 1);
     assert!(by_path.resolved[0].local);
 }
@@ -539,8 +534,7 @@ fn distinct_local_debs_with_the_same_identity_stay_separate() {
     state.insert_deb(&two).unwrap();
 
     for (path, description) in [(&one, "first local"), (&two, "second local")] {
-        let resolution =
-            PackageQuery::new(&state).resolve(vec![path.to_string_lossy().into_owned()]);
+        let resolution = PackageQuery::new(&state).query(vec![path.to_string_lossy().into_owned()]);
         let versions = &resolution.resolved[0].versions;
         assert_eq!(versions.len(), 1);
         assert_eq!(
@@ -568,7 +562,7 @@ fn local_deb_does_not_shadow_an_indexed_architecture() {
 
     // The local native record is not an indexed native package: a plain query
     // falls back to the indexed i386 package instead of selecting it.
-    let plain = PackageQuery::new(&state).resolve(vec!["foo".into()]);
+    let plain = PackageQuery::new(&state).query(vec!["foo".into()]);
     assert_eq!(plain.resolved.len(), 1);
     assert_eq!(plain.resolved[0].key.arch.as_str(), "i386");
     assert_eq!(plain.resolved[0].versions[0].version(), Some("1"));
@@ -582,7 +576,7 @@ fn local_deb_does_not_shadow_an_indexed_architecture() {
     // An explicit native query must not match the local-only native arch.
     assert_eq!(
         PackageQuery::new(&state)
-            .resolve(vec!["foo:native".into()])
+            .query(vec!["foo:native".into()])
             .no_match,
         vec!["foo:native"]
     );
@@ -597,7 +591,7 @@ fn repository_suite_named_local_deb_is_still_a_repository() {
         source("amd64", "local-deb"),
     );
 
-    let resolution = PackageQuery::new(&state).resolve(vec!["foo".into()]);
+    let resolution = PackageQuery::new(&state).query(vec!["foo".into()]);
     assert_eq!(resolution.resolved.len(), 1);
     let versions = &resolution.resolved[0].versions;
     assert_eq!(versions.len(), 1);

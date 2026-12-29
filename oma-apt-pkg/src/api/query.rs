@@ -46,7 +46,7 @@ impl<'a> PackageQuery<'a> {
         Self { state }
     }
 
-    /// Resolve package queries the way apt resolves a package name.
+    /// Answer package queries the way apt matches a package name.
     ///
     /// A local `.deb` path must first be added with [`AptState::insert_deb`].
     /// Non-path queries ignore file-only local records, so mixing a `.deb`
@@ -54,7 +54,7 @@ impl<'a> PackageQuery<'a> {
     /// repository version. Versions are borrowed from the state unless a
     /// `=version` or `/branch` filter (or local records) requires a filtered
     /// copy.
-    pub fn resolve(&self, queries: Vec<String>) -> QueryResolution<'a> {
+    pub fn query(&self, queries: Vec<String>) -> QueryResolution<'a> {
         let mut resolved = Vec::new();
         let mut no_match = Vec::new();
 
