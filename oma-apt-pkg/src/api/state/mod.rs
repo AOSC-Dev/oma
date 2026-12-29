@@ -10,7 +10,7 @@
 //! [`AptState`] is the package catalog for both sources. Parsers for
 //! `Packages` files and the dpkg status file stay private to the crate, and
 //! the CLI/TUI query language is resolved by
-//! [`PackageResolver`](super::query::PackageResolver) on top of this catalog.
+//! [`PackageQuery`](super::query::PackageQuery) on top of this catalog.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

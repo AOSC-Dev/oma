@@ -36,11 +36,11 @@ pub struct QueryResolution<'a> {
 /// is the package catalog, while this type answers the CLI/TUI query
 /// language (`name[:arch][=version|/branch]`, globs and `.deb` paths).
 #[derive(Debug)]
-pub struct PackageResolver<'a> {
+pub struct PackageQuery<'a> {
     state: &'a AptState,
 }
 
-impl<'a> PackageResolver<'a> {
+impl<'a> PackageQuery<'a> {
     /// Query resolver reading from `state`.
     pub fn new(state: &'a AptState) -> Self {
         Self { state }
