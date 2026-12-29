@@ -264,13 +264,13 @@ fn render_tips(f: &mut Frame<'_>, main_layout: &Rc<[Rect]>) {
             f.render_widget(
                 Paragraph::new(Line::from(vec![
                     Span::raw("Quicknav: "),
-                    Span::styled("TAB", Style::new().blue()),
+                    Span::styled("TAB", Style::new().cyan()),
                     Span::raw(" / "),
-                    Span::styled("ESC", Style::new().blue()),
+                    Span::styled("ESC", Style::new().cyan()),
                     Span::raw(" / "),
-                    Span::styled("Ctrl+A", Style::new().blue()),
+                    Span::styled("Ctrl+A", Style::new().cyan()),
                     Span::raw(" / "),
-                    Span::styled("Ctrl+C", Style::new().blue()),
+                    Span::styled("Ctrl+C", Style::new().cyan()),
                 ])),
                 main_layout[2],
             );
@@ -278,13 +278,13 @@ fn render_tips(f: &mut Frame<'_>, main_layout: &Rc<[Rect]>) {
         154.. => {
             f.render_widget(
                 Paragraph::new(Line::from(vec![
-                    Span::styled("TAB", Style::new().blue()),
+                    Span::styled("TAB", Style::new().cyan()),
                     Span::raw(format!(" => {}, ", fl!("tui-start-2"))),
-                    Span::styled("ESC", Style::new().blue()),
+                    Span::styled("ESC", Style::new().cyan()),
                     Span::raw(format!(" => {}, ", fl!("tui-start-4"))),
-                    Span::styled("Ctrl+A", Style::new().blue()),
+                    Span::styled("Ctrl+A", Style::new().cyan()),
                     Span::raw(format!(" => {}, ", fl!("psa-autoremove"))),
-                    Span::styled("Ctrl+C", Style::new().blue()),
+                    Span::styled("Ctrl+C", Style::new().cyan()),
                     Span::raw(format!(" => {}", fl!("tui-start-7"))),
                 ])),
                 main_layout[2],

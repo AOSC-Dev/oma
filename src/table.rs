@@ -55,7 +55,7 @@ impl From<&InstallHistoryEntry> for InstallEntryDisplay {
     fn from(value: &InstallHistoryEntry) -> Self {
         let name = match value.operation {
             InstallOperation::Install => style(&value.pkg_name).green().to_string(),
-            InstallOperation::ReInstall => style(&value.pkg_name).blue().to_string(),
+            InstallOperation::ReInstall => style(&value.pkg_name).magenta().bright().to_string(),
             InstallOperation::Upgrade => value.pkg_name.as_str().upgrade_tips_color().to_string(),
             InstallOperation::Downgrade => style(&value.pkg_name).yellow().to_string(),
             InstallOperation::Download => value.pkg_name.to_string(),
@@ -157,7 +157,7 @@ impl From<&InstallEntry> for InstallEntryDisplay {
     fn from(value: &InstallEntry) -> Self {
         let name = match value.op() {
             InstallOperation::Install => style(value.name()).green().to_string(),
-            InstallOperation::ReInstall => style(value.name()).blue().to_string(),
+            InstallOperation::ReInstall => style(value.name()).magenta().bright().to_string(),
             InstallOperation::Upgrade => value.name().upgrade_tips_color().to_string(),
             InstallOperation::Downgrade => style(value.name()).yellow().to_string(),
             InstallOperation::Download => value.name().to_string(),
@@ -680,7 +680,7 @@ fn print_pending_inner<W: Write>(
                 .println(format!(
                     "{} {}{}\n",
                     fl!("count-pkg-has-desc", count = reinstall.len()),
-                    style(fl!("reinstalled")).blue().bold(),
+                    style(fl!("reinstalled")).magenta().bright().bold(),
                     fl!("colon"),
                 ))
                 .ok();
@@ -850,7 +850,7 @@ fn review_msg<W: Write>(printer: &mut PagerPrinter<W>) {
                 b = style(fl!("remove")).red(),
                 c = fl!("upgrade").upgrade_tips_color(),
                 d = style(fl!("downgrade")).yellow(),
-                e = style(fl!("reinstall")).blue()
+                e = style(fl!("reinstall")).magenta().bright()
             )
         ))
         .ok();

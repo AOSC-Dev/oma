@@ -180,7 +180,7 @@ impl<'a> HistorySelectTui<'a> {
                         operation.push(Span::from("D").style(Color::Yellow).bold());
                     }
                     if item.reinstall_count != 0 {
-                        operation.push(Span::from("Re").style(Color::Blue).bold());
+                        operation.push(Span::from("Re").style(Color::LightMagenta).bold());
                     }
 
                     let line: Line = operation
@@ -238,7 +238,7 @@ impl<'a> HistorySelectTui<'a> {
                         Span::raw("/"),
                         Span::raw("D").style(Color::Yellow).bold(),
                         Span::raw("/"),
-                        Span::raw("Re").style(Color::Blue).bold(),
+                        Span::raw("Re").style(Color::LightMagenta).bold(),
                         Span::raw(" => "),
                         Span::raw(fl!("install")).style(Color::Green).bold(),
                         Span::raw("/"),
@@ -248,7 +248,7 @@ impl<'a> HistorySelectTui<'a> {
                         Span::raw("/"),
                         Span::raw(fl!("downgrade")).style(Color::Yellow).bold(),
                         Span::raw("/"),
-                        Span::raw(fl!("reinstall")).style(Color::Blue).bold(),
+                        Span::raw(fl!("reinstall")).style(Color::LightMagenta).bold(),
                     ])
                     .borders(Borders::ALL),
             )
@@ -345,11 +345,11 @@ fn render_tips(f: &mut Frame<'_>, layout: Rc<[Rect]>, undo: bool) {
             f.render_widget(
                 Paragraph::new(Line::from(vec![
                     Span::raw("Quicknav: "),
-                    Span::styled("Enter", Style::new().blue()),
+                    Span::styled("Enter", Style::new().cyan()),
                     Span::raw(" / "),
-                    Span::styled("Ctrl+C", Style::new().blue()),
+                    Span::styled("Ctrl+C", Style::new().cyan()),
                     Span::raw(" / "),
-                    Span::styled("Esc", Style::new().blue()),
+                    Span::styled("Esc", Style::new().cyan()),
                 ])),
                 layout[2],
             );
@@ -357,9 +357,9 @@ fn render_tips(f: &mut Frame<'_>, layout: Rc<[Rect]>, undo: bool) {
         66.. if !undo => {
             f.render_widget(
                 Paragraph::new(Line::from(vec![
-                    Span::styled("Enter", Style::new().blue()),
+                    Span::styled("Enter", Style::new().cyan()),
                     Span::raw(format!(" => {}, ", fl!("history-detail"))),
-                    Span::styled("ESC/Ctrl+C", Style::new().blue()),
+                    Span::styled("ESC/Ctrl+C", Style::new().cyan()),
                     Span::raw(format!(" => {}", fl!("tui-start-7"))),
                 ])),
                 layout[2],
@@ -368,9 +368,9 @@ fn render_tips(f: &mut Frame<'_>, layout: Rc<[Rect]>, undo: bool) {
         66.. => {
             f.render_widget(
                 Paragraph::new(Line::from(vec![
-                    Span::styled("Enter", Style::new().blue()),
+                    Span::styled("Enter", Style::new().cyan()),
                     Span::raw(format!(" => {}, ", fl!("undo-detail"))),
-                    Span::styled("ESC/Ctrl+C", Style::new().blue()),
+                    Span::styled("ESC/Ctrl+C", Style::new().cyan()),
                     Span::raw(format!(" => {}", fl!("tui-start-7"))),
                 ])),
                 layout[2],
